@@ -3,7 +3,7 @@
 // PRACTICE (drums, looper, trainer, mixer, sound, tuner, neck). Pages keep their numbers; the
 // shell only decides which ones an area groups.
 import { T } from "theme.slint";
-import { Icon, Icons, Btn } from "widgets.slint";
+import { Icon, Icons, Btn, Tip } from "widgets.slint";
 import { Lamp, BatToggle, VuMeter, Inset, BrandPlate, Groove } from "gear.slint";
 import { Pick, PillDivider } from "parts.slint";
 
@@ -21,11 +21,13 @@ export component SubTab inherits Rectangle {
     in property <string> badge;
     in property <bool> active;
     in property <bool> plate: false;
+    /// top-bar tab: as tall as the bar, the underline sits on its bottom edge, the count is plain text
+    in property <bool> tall: false;
     /// side padding (narrow top bar: less)
     in property <length> pad: 14px;
     callback clicked;
     width: row.preferred-width + 2 * pad;
-    height: plate ? T.h-md : 32px;
+    height: tall ? T.bar-h : plate ? T.h-md : 32px;
     border-radius: T.r;
     background: active && plate ? T.edge : ta.has-hover && !active ? T.fill : transparent;
     row := HorizontalLayout {
@@ -38,11 +40,18 @@ export component SubTab inherits Rectangle {
             vertical-alignment: center;
             color: root.active || ta.has-hover ? T.text : T.text-2;
             font-family: T.display;
-            font-size: 13px;
+            font-size: root.tall ? 13.5px : 13px;
             font-weight: root.active ? 700 : 600;
-            letter-spacing: root.plate ? 0.5px : 0px;
+            letter-spacing: root.plate || root.tall ? 0.8px : 0px;
         }
-        if root.badge != "": VerticalLayout {
+        if root.badge != "" && root.tall: Text {
+            text: root.badge;
+            vertical-alignment: center;
+            color: T.text-3;
+            font-size: 11.5px;
+            font-weight: 600;
+        }
+        if root.badge != "" && !root.tall: VerticalLayout {
             alignment: center;
             Rectangle {
                 width: bt.preferred-width + 10px;
@@ -60,10 +69,10 @@ export component SubTab inherits Rectangle {
     }
     if root.active: Rectangle {
         x: root.pad;
-        y: parent.height - 2px;
+        y: parent.height - (root.tall ? 3px : 2px);
         width: parent.width - 2 * root.pad;
-        height: 2px;
-        border-radius: T.r-xs;
+        height: root.tall ? 3px : 2px;
+        border-radius: root.tall ? 0px : T.r-xs;
         background: T.accent;
     }
     ta := TouchArea {
@@ -109,33 +118,31 @@ export component TopBar inherits Rectangle {
     HorizontalLayout {
         padding-left: root.compact ? 14px : 20px;
         padding-right: root.compact ? 14px : 20px;
-        padding-top: 10px;
-        padding-bottom: 10px;
-        spacing: root.compact ? 8px : 14px;
+        spacing: root.compact ? 10px : 16px;
 
         // ------------------------------------------------ areas
-        BrandPlate { compact: root.compact; }
-        Groove { }
+        VerticalLayout { alignment: center; BrandPlate { compact: root.compact; } }
+        VerticalLayout { alignment: center; Rectangle { width: 1px; height: 26px; background: T.edge; } }
         HorizontalLayout {
-            spacing: 4px;
+            spacing: 2px;
             SubTab {
-                plate: true;
-                pad: 14px;
+                tall: true;
+                pad: 16px;
                 text: "PLAY";
                 active: root.area == 0;
                 clicked => { root.area-picked(0); }
             }
             SubTab {
-                plate: true;
-                pad: 14px;
+                tall: true;
+                pad: 16px;
                 text: "LIBRARY";
                 badge: root.library-count;
                 active: root.area == 1;
                 clicked => { root.area-picked(1); }
             }
             SubTab {
-                plate: true;
-                pad: 14px;
+                tall: true;
+                pad: 16px;
                 text: "PRACTICE";
                 active: root.area == 2;
                 clicked => { root.area-picked(2); }
@@ -203,6 +210,8 @@ export component TopBar inherits Rectangle {
             BatToggle {
                 left-text: "AMP";
                 right-text: "PC";
+                left-icon: Icons.amp;
+                right-icon: Icons.pc;
                 left-c: T.amber;
                 right-c: T.cyan;
                 left-tip: "Amp: edit the Katana over USB, every change plays on the amp";
@@ -211,114 +220,141 @@ export component TopBar inherits Rectangle {
                 picked(r) => { root.mode-picked(!r); }
             }
         }
-        if root.hw-mode: Inset {
-            width: hw-row.preferred-width;
-            hw-row := HorizontalLayout {
-                padding-left: 14px;
-                padding-right: root.connected ? 16px : 4px;
-                spacing: 10px;
-                VerticalLayout {
-                    alignment: center;
-                    Lamp { size: 11px; c: T.amber; lit: root.connected; }
-                }
-                Text {
-                    // names the device and where edits go when it is not there
-                    text: root.connected ? (root.compact ? "Online" : root.amp-label + "  ·  Online")
-                        : root.conn-text == "Offline" ? (root.compact ? "Offline" : "Offline  ·  edits stay in Haze") : root.conn-text;
-                    color: root.connected ? T.led-green : T.text-2;
-                    font-size: 12px;
-                    vertical-alignment: center;
-                }
-                if root.busy-text != "": PillDivider { }
-                if root.busy-text != "": Text {
-                    text: root.busy-text;
-                    color: T.text-2;
-                    font-size: 12px;
-                    vertical-alignment: center;
-                }
-                if root.busy-text != "" && root.busy-progress >= 0: VerticalLayout {
-                    alignment: center;
-                    padding-right: 12px;
+        if root.hw-mode: HorizontalLayout {
+            horizontal-stretch: 0;
+            spacing: 10px;
+            // connected: the amp, with a lit dot. Otherwise the dot is dark and the whole thing is
+            // the one action (same amber as the AMP key, so it reads as part of that mode)
+            if root.connected: VerticalLayout {
+                alignment: center;
+                Lamp { size: 12px; c: T.led-green; lit: true; }
+            }
+            if root.connected: Text {
+                text: root.amp-label;
+                color: T.text;
+                font-size: 13px;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+            if !root.connected && root.conn-text != "Offline": Text {
+                text: root.conn-text;
+                color: T.text-2;
+                font-size: 13px;
+                vertical-alignment: center;
+            }
+            if root.busy-text != "": Text {
+                text: root.busy-text;
+                color: T.text-2;
+                font-size: 12px;
+                vertical-alignment: center;
+            }
+            if root.busy-text != "" && root.busy-progress >= 0: VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 72px;
+                    height: 3px;
+                    background: T.line-hi;
                     Rectangle {
-                        width: 72px;
-                        height: 3px;
-                        background: T.line-hi;
-                        Rectangle {
-                            x: 0;
-                            width: parent.width * root.busy-progress;
-                            background: T.accent;
-                        }
+                        x: 0;
+                        width: parent.width * root.busy-progress;
+                        background: T.accent;
                     }
                 }
-                if !root.connected: PillDivider { }
-                if !root.connected: VerticalLayout {
-                    alignment: center;
-                    Rectangle {
-                        width: ct.preferred-width + 24px;
-                        height: T.h-sm;
-                        border-radius: T.r-pill;
-                        background: cta.pressed ? T.accent-lo : cta.has-hover ? T.accent-hi : T.accent;
-                        ct := Text {
+            }
+            if !root.connected: VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 0;
+                Rectangle {
+                    horizontal-stretch: 0;
+                    width: cn-row.preferred-width + 28px;
+                    height: T.h-md;
+                    border-radius: T.r;
+                    background: cna.pressed ? T.amber.with-alpha(0.26) : cna.has-hover ? T.amber.with-alpha(0.18) : T.amber.with-alpha(0.09);
+                    border-width: 1px;
+                    border-color: T.amber.with-alpha(cna.has-hover ? 0.75 : 0.5);
+                    cn-row := HorizontalLayout {
+                        x: 14px;
+                        spacing: 8px;
+                        VerticalLayout { alignment: center; Lamp { size: 11px; c: T.amber; lit: false; } }
+                        Text {
                             text: "Connect";
-                            color: T.accent-ink;
-                            font-size: 12px;
+                            color: T.amber;
+                            font-family: T.display;
+                            font-size: 13px;
                             font-weight: 700;
+                            letter-spacing: 0.5px;
+                            vertical-alignment: center;
                         }
-                        cta := TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => { root.connect(); }
-                        }
+                    }
+                    cna := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.connect(); }
+                    }
+                    if cna.has-hover: Tip {
+                        x: parent.width - self.width;
+                        y: parent.height + 8px;
+                        text: "Connect to the amp. Until then edits stay in Haze";
                     }
                 }
             }
         }
-        if !root.hw-mode: Inset {
-            width: pc-row.preferred-width;
-            pc-row := HorizontalLayout {
-                padding-left: 14px;
-                padding-right: 4px;
-                spacing: 10px;
-                VerticalLayout {
-                    alignment: center;
-                    Lamp { size: 11px; c: T.cyan; lit: root.audio-running; }
+        if !root.hw-mode: HorizontalLayout {
+            horizontal-stretch: 0;
+            spacing: 10px;
+            VerticalLayout {
+                alignment: center;
+                Lamp { size: 11px; c: T.cyan; lit: root.audio-running; }
+            }
+            Text {
+                // a latency number only while the engine really runs
+                text: root.audio-running ? round(root.audio-latency * 10) / 10 + " ms" : "Stopped";
+                color: root.audio-running ? T.text : T.text-3;
+                font-size: 12.5px;
+                font-weight: root.audio-running ? 600 : 400;
+                vertical-alignment: center;
+            }
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 0;
+                Btn {
+                    horizontal-stretch: 0;
+                    compact: true;
+                    ghost: !root.di-on;
+                    active: root.di-on;
+                    tint: T.cyan;
+                    text: root.di-on ? "DI ▶" : "DI";
+                    clicked => { root.di-toggled(!root.di-on); }
                 }
-                Text {
-                    // a latency number only while the engine really runs
-                    text: root.audio-running ? round(root.audio-latency * 10) / 10 + " ms" : "Stopped";
-                    color: root.audio-running ? T.cyan : T.led-yellow;
-                    font-size: 12px;
-                    vertical-alignment: center;
-                }
-                PillDivider { }
-                VerticalLayout {
-                    alignment: center;
-                    Pick {
-                        text: root.di-on ? "DI ▶" : "DI";
-                        active: root.di-on;
-                        clicked => { root.di-toggled(!root.di-on); }
-                    }
-                }
-                VerticalLayout {
-                    alignment: center;
-                    Pick {
-                        text: "Audio";
-                        clicked => { root.audio-settings(); }
-                    }
+            }
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 0;
+                Btn {
+                    horizontal-stretch: 0;
+                    compact: true;
+                    ghost: true;
+                    text: "Audio";
+                    clicked => { root.audio-settings(); }
                 }
             }
         }
 
         // ------------------------------------------------ meters (PC engine only) + help / settings
-        if !root.hw-mode: HorizontalLayout {
+        if !root.hw-mode: VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 0;
+            HorizontalLayout {
             spacing: 8px;
             VuMeter { label: "IN"; level: root.in-level; clipped: root.in-clip; compact: root.compact; }
             VuMeter { label: "OUT"; level: root.out-level; clipped: root.out-clip; compact: root.compact; }
+            }
         }
         VerticalLayout {
             alignment: center;
             Btn {
                 ghost: true;
                 width: T.h-md;
+                icon-size: 18px;
                 icon: Icons.help;
                 tip: "Keyboard shortcuts (F1)";
                 clicked => { root.keys(); }
@@ -329,6 +365,7 @@ export component TopBar inherits Rectangle {
             Btn {
                 ghost: true;
                 width: T.h-md;
+                icon-size: 18px;
                 icon: Icons.gear;
                 tip: "Settings";
                 clicked => { root.settings(); }

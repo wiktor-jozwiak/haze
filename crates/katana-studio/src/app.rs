@@ -1470,13 +1470,20 @@ impl App {
         self.insp_rows = self.panel.section_params(&sections[self.insp_section], &self.edit).into_iter().filter(|r| !skip(r)).collect();
         // Amp tab: one centred row of grouped controls (gain | tone | output | solo), half a
         // column between groups. Must match the 92px cell × `k` of ui/inspector.slint.
-        if n == Node::Amp && self.insp_section == 0 {
-            const GAP: f32 = 0.5;
+        // The parametric EQ gets the same treatment: one centred row, one caption per band.
+        let eq_bands: Vec<(&'static str, String)> = if n == Node::Eq {
+            self.insp_rows.iter().filter_map(|r| eq_band(&param_name(r.param))).collect()
+        } else {
+            Vec::new()
+        };
+        let eq_row = n == Node::Eq && !eq_bands.is_empty() && eq_bands.len() == self.insp_rows.len();
+        if (n == Node::Amp && self.insp_section == 0) || eq_row {
+            const GAP: f32 = 0.75;
             let mut rows = Vec::with_capacity(self.insp_rows.len());
             let mut col = 0f32;
             let mut last = "";
-            for r in &self.insp_rows {
-                let g = amp_head_group(r.param.prm);
+            for (ri, r) in self.insp_rows.iter().enumerate() {
+                let g = if eq_row { eq_bands[ri].0 } else { amp_head_group(r.param.prm) };
                 if g != last && !last.is_empty() {
                     col += GAP;
                 }
@@ -1487,7 +1494,7 @@ impl App {
                     group: s(g),
                     show_group: first,
                     // the caption already says "Solo": "Boost", "Level" underneath
-                    name: s(param_name(r.param).strip_prefix("Solo ").unwrap_or(&param_name(r.param))),
+                    name: if eq_row { s(&eq_bands[ri].1) } else { s(param_name(r.param).strip_prefix("Solo ").unwrap_or(&param_name(r.param))) },
                     value: v as i32,
                     saved: self.saved.get(*r) as i32,
                     init: r.param.init as i32,
@@ -1500,6 +1507,7 @@ impl App {
                     span: 1,
                     py: 40.0,
                     gw: 0.0,
+                    goff: 0.0,
                 });
                 col += 1.0;
             }
@@ -1517,63 +1525,146 @@ impl App {
             self.refresh_extras();
             return;
         }
-        ui.set_insp_cols(8.0);
         ui.set_insp_head_row(false);
-        // Grid layout, computed here so the UI only places cells: a flow of COLS columns where
-        // knobs and switches take one cell and lists take two; a group change closes the row
-        // and adds a caption.
-        // must match `cols` and the 92px cell of ui/inspector.slint
-        const COLS: i32 = 8;
+        // Grid layout, computed here so the UI only places cells. Parameters are grouped (a group
+        // change adds a caption): by the word(s) their names share when the names say so ("Solo EQ
+        // ...", "Low ...", "High ..."), else by the id prefix. Inside a group the controls (switches,
+        // lists) come first as their own rows, the knobs under them; every row is split into
+        // rows of about equal width and centred on the widest one. Knobs and switches take one
+        // cell, lists two. Cells keep the order of `insp_rows` (the UI addresses them by index).
+        // must match the 92px cell of ui/inspector.slint
+        const MAX_COLS: i32 = 8;
         const CELL_H: f32 = 108.0;
+        const SWITCH_H: f32 = 64.0;
         const CAPTION_H: f32 = 40.0;
-        let mut last_group = String::new();
-        let (mut y, mut col) = (0f32, 0i32);
-        let mut rows = Vec::with_capacity(self.insp_rows.len());
-        for (i, r) in self.insp_rows.iter().enumerate() {
-            let v = self.edit.get(*r);
-            let g = group_of(r.param);
-            let show = g != last_group && i > 0;
-            last_group = g.clone();
-            if show {
-                if col > 0 {
-                    y += CELL_H;
-                    col = 0;
+        let n = self.insp_rows.len();
+        let spans: Vec<i32> = self
+            .insp_rows
+            .iter()
+            .map(|r| if !r.param.labels.is_empty() && !is_switch(r.param) { 2 } else { 1 })
+            .collect();
+        let full: Vec<String> = self.insp_rows.iter().map(|r| param_name(r.param)).collect();
+        let (groups, names): (Vec<String>, Vec<String>) = match name_groups(&full) {
+            Some(v) => v.into_iter().unzip(),
+            None => (self.insp_rows.iter().map(|r| nice(&group_of(r.param))).collect(), full),
+        };
+        // a group is every parameter with its caption, wherever they sit in the list
+        let mut runs: Vec<Vec<usize>> = Vec::new();
+        for i in 0..n {
+            match runs.iter_mut().find(|r| !groups[i].is_empty() && groups[r[0]] == groups[i]) {
+                Some(r) => r.push(i),
+                None => runs.push(vec![i]),
+            }
+        }
+        // lines of cells: indices, width in columns, height, run they belong to
+        struct Line {
+            idx: Vec<usize>,
+            w: i32,
+            h: f32,
+            run: usize,
+        }
+        let mut lines: Vec<Line> = Vec::new();
+        for (ri, members) in runs.iter().enumerate() {
+            let ctrl = |i: &usize| self.insp_rows[*i].param.labels.is_empty() == false || is_switch(self.insp_rows[*i].param);
+            let mut sets: Vec<Vec<usize>> = vec![members.iter().copied().filter(|i| ctrl(i)).collect(), members.iter().copied().filter(|i| !ctrl(i)).collect()];
+            sets.retain(|s| !s.is_empty());
+            for set in sets {
+                let total: i32 = set.iter().map(|&i| spans[i]).sum();
+                let n_rows = ((total + MAX_COLS - 1) / MAX_COLS).max(1);
+                let w = ((total + n_rows - 1) / n_rows).max(set.iter().map(|&i| spans[i]).max().unwrap_or(1));
+                let first = lines.len();
+                lines.push(Line { idx: vec![], w: 0, h: 0.0, run: ri });
+                for &i in &set {
+                    if lines.last().unwrap().w + spans[i] > w && lines.last().unwrap().w > 0 {
+                        lines.push(Line { idx: vec![], w: 0, h: 0.0, run: ri });
+                    }
+                    let l = lines.last_mut().unwrap();
+                    l.idx.push(i);
+                    l.w += spans[i];
                 }
+                for l in &mut lines[first..] {
+                    let list = l.idx.iter().any(|&i| !self.insp_rows[i].param.labels.is_empty() && !is_switch(self.insp_rows[i].param));
+                    let sw_only = l.idx.iter().all(|&i| is_switch(self.insp_rows[i].param));
+                    l.h = if list || !sw_only { CELL_H } else { SWITCH_H };
+                }
+            }
+        }
+        // each group is a block (its lines); small blocks share a band side by side, a gap between
+        const GAP: i32 = 1;
+        let run_w: Vec<i32> = (0..runs.len()).map(|ri| lines.iter().filter(|l| l.run == ri).map(|l| l.w).max().unwrap_or(1)).collect();
+        let run_h: Vec<f32> = (0..runs.len()).map(|ri| lines.iter().filter(|l| l.run == ri).map(|l| l.h).sum()).collect();
+        let mut bands: Vec<Vec<usize>> = Vec::new();
+        let mut band_w = 0;
+        for ri in 0..runs.len() {
+            match bands.last_mut() {
+                Some(b) if band_w + GAP + run_w[ri] <= MAX_COLS => {
+                    b.push(ri);
+                    band_w += GAP + run_w[ri];
+                }
+                _ => {
+                    bands.push(vec![ri]);
+                    band_w = run_w[ri];
+                }
+            }
+        }
+        let width_of = |b: &Vec<usize>| b.iter().map(|&ri| run_w[ri]).sum::<i32>() + GAP * (b.len() as i32 - 1);
+        let cols = bands.iter().map(width_of).max().unwrap_or(1).max(1);
+        ui.set_insp_cols(cols as f32);
+        let mut placed: Vec<Option<(f32, f32)>> = vec![None; n];
+        // left edge (columns) and width of each group's block, for its caption
+        let mut block: Vec<(f32, i32)> = vec![(0.0, 0); runs.len()];
+        let mut y = 0f32;
+        for (bi, b) in bands.iter().enumerate() {
+            if bi > 0 {
                 y += CAPTION_H;
             }
-            let is_enum = !r.param.labels.is_empty();
-            let switch = is_switch(r.param);
-            let span = if is_enum && !switch { 2 } else { 1 };
-            if col + span > COLS {
-                y += CELL_H;
-                col = 0;
+            let mut x = (cols - width_of(b)) as f32 / 2.0;
+            for &ri in b {
+                block[ri] = (x, run_w[ri]);
+                let mut ly = y;
+                for l in lines.iter().filter(|l| l.run == ri) {
+                    let mut c = x + (run_w[ri] - l.w) as f32 / 2.0;
+                    for &i in &l.idx {
+                        placed[i] = Some((c, ly));
+                        c += spans[i] as f32;
+                    }
+                    ly += l.h;
+                }
+                x += (run_w[ri] + GAP) as f32;
             }
-            let (c, py) = (col, y);
-            col += span;
-            if col == COLS {
-                y += CELL_H;
-                col = 0;
-            }
+            y += b.iter().map(|&ri| run_h[ri]).fold(0.0, f32::max);
+        }
+        let mut rows = Vec::with_capacity(n);
+        let many = runs.len() > 1;
+        for i in 0..n {
+            let r = &self.insp_rows[i];
+            let v = self.edit.get(*r);
+            let (c, py) = placed[i].unwrap_or((0.0, 0.0));
+            let ri = runs.iter().position(|m| m.contains(&i)).unwrap_or(0);
+            // the group caption hangs on the topmost, leftmost cell of its group
+            let top = runs[ri].iter().copied().min_by(|&x, &z| {
+                let (px, pz) = (placed[x].unwrap_or_default(), placed[z].unwrap_or_default());
+                (px.1, px.0).partial_cmp(&(pz.1, pz.0)).unwrap_or(std::cmp::Ordering::Equal)
+            }) == Some(i);
+            let cap = top && many && !groups[i].is_empty();
             rows.push(ParamRow {
-                gw: 0.0,
-                group: s(nice(&g)),
-                show_group: show,
-                name: s(param_name(r.param)),
+                gw: if cap { block[ri].1 as f32 } else { 0.0 },
+                goff: if cap { block[ri].0 - c } else { 0.0 },
+                group: s(&groups[i]),
+                show_group: cap,
+                name: s(&names[i]),
                 value: v as i32,
                 saved: self.saved.get(*r) as i32,
-                    init: r.param.init as i32,
+                init: r.param.init as i32,
                 min: r.param.min as i32,
                 max: r.param.max as i32,
                 display: s(param_text(r.param, v)),
-                is_enum,
-                is_switch: switch,
-                col: c as f32,
-                span,
+                is_enum: !r.param.labels.is_empty(),
+                is_switch: is_switch(r.param),
+                col: c,
+                span: spans[i],
                 py,
             });
-        }
-        if col > 0 {
-            y += CELL_H;
         }
         ui.set_insp_params(ModelRc::new(VecModel::from(rows)));
         ui.set_insp_params_h(y);
@@ -3345,6 +3436,69 @@ fn mk2_id(prm: &'static str) -> &'static str {
     katana_core::convert::mk2_equivalent(prm).unwrap_or(prm)
 }
 
+/// Parametric-EQ parameter -> (band caption, short label under the knob): Low | Low-Mid | High-Mid |
+/// High | Level. None for anything else (the graphic EQ keeps the plain grid).
+fn eq_band(name: &str) -> Option<(&'static str, String)> {
+    let n = name.to_lowercase();
+    let (band, rest): (&'static str, &str) = if let Some(r) = n.strip_prefix("low-mid ").or_else(|| n.strip_prefix("low mid ")) {
+        ("Low-Mid", r)
+    } else if let Some(r) = n.strip_prefix("high-mid ").or_else(|| n.strip_prefix("high mid ")) {
+        ("High-Mid", r)
+    } else if let Some(r) = n.strip_prefix("low ") {
+        ("Low", r)
+    } else if let Some(r) = n.strip_prefix("high ") {
+        ("High", r)
+    } else if n == "level" {
+        ("Level", "level")
+    } else {
+        return None;
+    };
+    let mut c = rest.chars();
+    let label = c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default();
+    Some((band, label))
+}
+
+/// Groups parameters by the word(s) their names share ("Solo EQ Low Cut", "Solo Delay Time" ->
+/// captions "Solo EQ" / "Solo Delay"; "Low Rate", "High Rate" -> "Low" / "High"): (caption, short
+/// name) per name. None when the names do not split cleanly (the id prefix groups them then).
+/// A name that stands alone keeps its full text and no caption.
+fn name_groups(names: &[String]) -> Option<Vec<(String, String)>> {
+    let words: Vec<Vec<&str>> = names.iter().map(|n| n.split(' ').collect()).collect();
+    for l in 1..=2usize {
+        // consecutive blocks sharing the first `l` words
+        let key = |i: usize| -> Option<String> { (words[i].len() > l).then(|| words[i][..l].join(" ").to_lowercase()) };
+        let mut blocks: Vec<(usize, usize)> = Vec::new();
+        let mut start = 0;
+        for i in 1..=names.len() {
+            if i == names.len() || key(i) != key(i - 1) || key(i).is_none() {
+                blocks.push((start, i));
+                start = i;
+            }
+        }
+        let big = blocks.iter().filter(|&&(a, b)| b - a >= 2 && key(a).is_some()).count();
+        let single = blocks.len() - big;
+        if big >= 2 && single <= 2 {
+            let mut out = Vec::with_capacity(names.len());
+            for &(a, b) in &blocks {
+                for i in a..b {
+                    if b - a >= 2 && key(a).is_some() {
+                        let rest = words[i][l..].join(" ");
+                        out.push((words[i][..l].join(" "), if rest.eq_ignore_ascii_case("sw") { "On".to_string() } else { rest }));
+                    } else {
+                        out.push((String::new(), names[i].clone()));
+                    }
+                }
+            }
+            return Some(out);
+        }
+        // every name shares this prefix: look one word deeper
+        if blocks.len() != 1 {
+            break;
+        }
+    }
+    None
+}
+
 fn amp_head_group(prm: &str) -> &'static str {
     let prm = katana_core::convert::mk2_equivalent(prm).unwrap_or(prm);
     match prm {
@@ -4261,6 +4415,9 @@ fn bind(ui: &MainWindow) {
     }));
     ui.on_open_discord(|| {
         let _ = crate::t3k::open_browser("https://discord.gg/xSnKEjVyCu");
+    });
+    ui.on_open_sponsor(|| {
+        let _ = crate::t3k::open_browser("https://github.com/sponsors/wiktor-jozwiak");
     });
     ui.on_open_github(|| {
         let _ = crate::t3k::open_browser("https://github.com/wiktor-jozwiak/haze");

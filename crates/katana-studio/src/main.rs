@@ -458,6 +458,7 @@ fn report(r: std::io::Result<katana_core::library::ImportReport>) {
 
 fn run_gui(lib: Library) {
     let ui = MainWindow::new().expect("create window");
+    ui.set_app_version(env!("CARGO_PKG_VERSION").into());
     // Wayland app_id / X11 WM_CLASS: matches haze.desktop, so the compositor and launchers show
     // the icon. Only after the window exists: before that there is no Slint context to hold it,
     // and the call is silently dropped. The native window is created on show, which reads it.

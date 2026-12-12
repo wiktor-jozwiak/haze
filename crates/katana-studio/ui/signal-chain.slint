@@ -32,7 +32,7 @@ export component SignalChain inherits VerticalLayout {
     property <length> board-w: 1000px;
     property <length> rail-w: 52px; // IN / OUT terminals and their lead cables
     property <int> n: Math.max(1, pedals.length);
-    property <length> pw: clamp((board-w - 2 * rail-w - n * 16px) / n, 72px, 112px);
+    property <length> pw: clamp((board-w - 2 * rail-w - n * 16px) / n, 72px, 128px);
     property <length> ph: 160px;
     property <length> jack-y: 62px; // must match PedalView.jack-y
     property <length> ps: clamp((board-w - 2 * rail-w - n * pw) / n, 14px, 30px);
@@ -48,7 +48,7 @@ export component SignalChain inherits VerticalLayout {
         : pedals[hint-pedal].title + ":  " + (
             hint-zone == 2 ? "drag up / down or scroll to turn a knob"
             : hint-zone == 3 ? (pedals[hint-pedal].on ? "click the footswitch to bypass" : "click the footswitch to switch it on")
-            : pedals[hint-pedal].movable ? "click to edit  ·  drag to move in the chain" : "click to edit");
+            : pedals[hint-pedal].movable ? "click to edit  ·  drag to move in the chain" : "fixed in the chain  ·  click to edit");
     property <length> drag-x;
     property <int> gap: clamp(floor((drag-x - left + ps / 2) / pitch + 0.5), 0, pedals.length);
 
@@ -148,9 +148,9 @@ export component SignalChain inherits VerticalLayout {
             horizontal-stretch: 1;
             horizontal-alignment: right;
             vertical-alignment: center;
-            font-size: 12px;
+            font-size: 13px;
             text: drag-from >= 0 ? (drop-ok[gap] ? "Release to reorder" : "The Katana can't run blocks in this order") : hint-text;
-            color: drag-from >= 0 ? (drop-ok[gap] ? T.led-green : T.led-red) : hint-zone > 0 ? T.text : T.text-3;
+            color: drag-from >= 0 ? (drop-ok[gap] ? T.led-green : T.led-red) : hint-zone > 0 ? T.text : T.text-2;
         }
     }
     Rectangle { height: 8px; }

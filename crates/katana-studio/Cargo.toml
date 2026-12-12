@@ -10,7 +10,7 @@ name = "haze"
 path = "src/main.rs"
 
 [dependencies]
-haze-dsp = { version = "0.4.1", path = "../haze-dsp" }
+haze-dsp = { version = "0.5.0", path = "../haze-dsp" }
 katana-core = { path = "../katana-core" }
 katana-midi = { path = "../katana-midi" }
 # already in the tree via slint; golden PNGs of `haze snapshot-check`

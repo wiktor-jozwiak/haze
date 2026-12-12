@@ -48,33 +48,41 @@ export component Lamp inherits Rectangle {
     }
 }
 
-/// Two-way segmented switch (engine mode). `right` = right segment selected.
+/// Two-way engine switch: a dark capsule with a thumb that slides under the chosen name. The
+/// thumb and the name take the engine colour. `right` = right side selected. Icons are not drawn
+/// (kept as properties for callers). The only motion is the 160 ms slide.
 export component BatToggle inherits Rectangle {
     in property <bool> right;
     in property <string> left-text;
     in property <string> right-text;
+    in property <string> left-icon;
+    in property <string> right-icon;
     in property <string> left-tip;
     in property <string> right-tip;
     in property <color> left-c: T.accent;
     in property <color> right-c: T.accent;
     callback picked(bool);
+    // 0 = left, 1 = right; animates, the thumb follows it
+    property <float> t: right ? 1 : 0;
+    animate t { duration: 160ms; easing: ease-in-out; }
+    property <color> c: right ? right-c : left-c;
     width: 112px;
-    height: T.h-md;
-    border-radius: T.r;
-    background: T.well;
+    height: 30px;
+    border-radius: 15px;
+    background: #0E0F11;
     border-width: 1px;
-    border-color: T.edge;
-    // sliding thumb, tinted with the selected engine colour
+    border-color: #FFFFFF14;
+    // thumb
     Rectangle {
-        x: root.right ? parent.width / 2 : 3px;
-        y: 3px;
-        width: parent.width / 2 - 3px;
-        height: parent.height - 6px;
-        border-radius: T.r;
-        background: (root.right ? root.right-c : root.left-c).with-alpha(0.16);
+        x: 2px + (parent.width - 4px - self.width) * root.t;
+        y: 2px;
+        width: (parent.width - 4px) / 2;
+        height: parent.height - 4px;
+        border-radius: 13px;
+        background: root.c.with-alpha(0.16);
         border-width: 1px;
-        border-color: (root.right ? root.right-c : root.left-c).with-alpha(0.5);
-        animate x { duration: 140ms; easing: ease-out; }
+        border-color: root.c.with-alpha(0.7);
+        animate background, border-color { duration: 160ms; }
     }
     Text {
         x: 0;
@@ -85,9 +93,10 @@ export component BatToggle inherits Rectangle {
         vertical-alignment: center;
         color: !right ? root.left-c : lta.has-hover ? T.text : T.text-3;
         font-family: T.display;
-        font-size: 12px;
+        font-size: 13px;
         font-weight: 700;
-        letter-spacing: 0.8px;
+        letter-spacing: 1px;
+        animate color { duration: 160ms; }
     }
     Text {
         x: parent.width / 2;
@@ -98,9 +107,10 @@ export component BatToggle inherits Rectangle {
         vertical-alignment: center;
         color: right ? root.right-c : rta.has-hover ? T.text : T.text-3;
         font-family: T.display;
-        font-size: 12px;
+        font-size: 13px;
         font-weight: 700;
-        letter-spacing: 0.8px;
+        letter-spacing: 1px;
+        animate color { duration: 160ms; }
     }
     lta := TouchArea {
         x: 0;
@@ -183,13 +193,13 @@ export component Inset inherits Rectangle {
     @children
 }
 
-/// Brand: app icon and wordmark.
+/// Brand: app tile and wordmark (Haze / studio). Both are pre-rendered for the dark skins: the
+/// wordmark is silk-white and ember on transparent, so it sits on either skin's chrome.
 export component BrandPlate inherits Rectangle {
-    // app icon (the same tile as the desktop entry) + wordmark, no plate: the brand is
-    // not a button. Compact: icon only.
+    // no plate: the brand is not a button. Compact: tile only.
     in property <bool> compact;
     // fixed widths: sizing from the content would loop with the window-width test that picks `compact`
-    width: compact ? 38px : 108px;
+    width: compact ? 38px : 110px;
     height: 38px;
     row := HorizontalLayout {
         x: 0px;
@@ -200,27 +210,15 @@ export component BrandPlate inherits Rectangle {
             Image {
                 width: 34px;
                 height: 34px;
-                source: @image-url("art/icon-64.png");
+                source: @image-url("art/brand-tile.png");
             }
         }
         if !root.compact: VerticalLayout {
             alignment: center;
-            spacing: -3px;
-            Text {
-                text: "Haze";
-                color: T.silk;
-                font-family: T.display;
-                font-size: 24px;
-                font-weight: 700;
-                letter-spacing: 0.5px;
-            }
-            Text {
-                text: "STUDIO";
-                color: T.silk-2;
-                font-family: T.display;
-                font-size: 10px;
-                font-weight: 700;
-                letter-spacing: 2.6px;
+            Image {
+                width: 65px;
+                height: 34px;
+                source: @image-url("art/brand-word.png");
             }
         }
     }

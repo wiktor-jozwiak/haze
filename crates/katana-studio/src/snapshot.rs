@@ -21,6 +21,7 @@ pub fn render(lib: katana_core::Library, out: &str, tab: i32, hover: Option<(f32
     slint::platform::set_platform(Box::new(Offscreen(window.clone()))).expect("platform");
     window.set_size(PhysicalSize::new(w, h));
     let ui = MainWindow::new().expect("window");
+    ui.set_app_version(env!("CARGO_PKG_VERSION").into());
     crate::app::App::install(&ui, lib);
     if std::env::var_os("HAZE_FAKE_AMP").is_some() {
         // layout check of the connected state (channel bar) without an amp
@@ -35,6 +36,10 @@ pub fn render(lib: katana_core::Library, out: &str, tab: i32, hover: Option<(f32
     }
     if tab >= 0 {
         ui.invoke_pedal_clicked(tab); // open the inspector of pedal #tab
+        // HAZE_SECTION=n: its n-th tab (Amp: Amp, Cabinet, Solo FX, Contour, Global)
+        if let Some(sec) = std::env::var("HAZE_SECTION").ok().and_then(|v| v.parse().ok()) {
+            ui.invoke_insp_section_picked(sec);
+        }
     }
     // HAZE_PAGE=1|2: Library / Setlists tab; HAZE_PICKER=1: quick preset picker window
     if let Some(p) = std::env::var("HAZE_PAGE").ok().and_then(|v| v.parse().ok()) {

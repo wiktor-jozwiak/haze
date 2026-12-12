@@ -3,7 +3,7 @@
 // status LED, block name, active subtype and the footswitch. The bottom inspector edits every
 // parameter; both read the same patch.
 import { T } from "theme.slint";
-import { Led, Icons } from "widgets.slint";
+import { Led, Icons, Tip } from "widgets.slint";
 
 /// One knob on a pedal face: short label, position 0..1 and the displayed value.
 export struct PedalKnob {
@@ -109,17 +109,33 @@ component FaceKnob inherits Rectangle {
     property <angle> a: (-135 + 270 * clamp(norm, 0, 1)) * 1deg;
     width: size;
     height: size;
-    // skirt
+    // contact shadow
+    Rectangle {
+        x: 0px;
+        y: 1.5px;
+        border-radius: T.r-pill;
+        background: #00000052;
+    }
+    // skirt: turned chrome, lit from the top left
     Rectangle {
         border-radius: T.r-pill;
-        background: T.ill-b8bcc4;
+        background: @linear-gradient(145deg, #F2F4F8 0%, #B8BCC4 40%, #6A6E76 100%);
     }
-    // cap
+    // cap: domed
     Rectangle {
         width: root.size - 5px;
         height: root.size - 5px;
         border-radius: T.r-pill;
-        background: T.ill-1a1b1e;
+        background: @linear-gradient(145deg, #54565C 0%, #25272B 45%, #0F1012 100%);
+    }
+    // sheen
+    Rectangle {
+        x: root.size * 0.27;
+        y: root.size * 0.17;
+        width: root.size * 0.46;
+        height: root.size * 0.24;
+        border-radius: root.size * 0.12;
+        background: @linear-gradient(180deg, #FFFFFF38 0%, #FFFFFF00 100%);
     }
     Path {
         width: root.size;
@@ -278,7 +294,7 @@ export component PedalView inherits Rectangle {
                 overflow: elide;
                 color: p.is-amp ? root.amp-ink : root.ink-k;
                 font-family: T.pedal;
-                font-size: 11px;
+                font-size: root.kpitch >= 38px ? 12.5px : 11.5px;
                 font-weight: 600;
             }
         }
@@ -436,6 +452,20 @@ export component PedalView inherits Rectangle {
                 }
             }
         }
+        // the amp's pilot lamp: what it shows is not obvious, so it says so
+        property <bool> lamp-hov;
+        if p.is-amp: TouchArea {
+            x: parent.width - 24px;
+            y: 50px;
+            width: 19px;
+            height: 19px;
+            changed has-hover => { lamp-hov = self.has-hover; }
+        }
+        if p.is-amp && lamp-hov: Tip {
+            x: parent.width - self.width - 4px;
+            y: 24px;
+            text: "Amber: amp · Cyan: PC";
+        }
         // knob row sits above the body's touch area: vertical drag or wheel turns the knob
         // under the pointer (150px = full sweep), a plain click still selects the block
         knob-ta := TouchArea {
@@ -525,7 +555,7 @@ export component ChainNode inherits Rectangle {
         color: hot ? T.engine : T.text-3;
         font-family: T.mono;
         font-weight: 700;
-        font-size: 10px;
+        font-size: 11px;
         letter-spacing: 1px;
     }
 }

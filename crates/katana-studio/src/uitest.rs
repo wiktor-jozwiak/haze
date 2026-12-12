@@ -434,7 +434,7 @@ fn ui_flows() {
     // a page change from a focused text field takes the field away: the shortcuts keep the keyboard
     // (the preset name field in the 1600×1000 test window)
     ui.invoke_page_picked(0);
-    let position = slint::LogicalPosition::new(490.0, 95.0);
+    let position = slint::LogicalPosition::new(100.0, 95.0);
     window.dispatch_event(slint::platform::WindowEvent::PointerPressed { position, button: slint::platform::PointerEventButton::Left });
     window.dispatch_event(slint::platform::WindowEvent::PointerReleased { position, button: slint::platform::PointerEventButton::Left });
     chord(slint::platform::Key::Control, "2");
@@ -452,14 +452,14 @@ fn ui_flows() {
     };
     ui.invoke_revert();
     ui.invoke_page_picked(0);
-    click(490.0, 95.0);
+    click(100.0, 95.0);
     type_text("Q");
     chord(slint::platform::Key::Control, "2");
     assert!(ui.get_ed_name().contains('Q'), "the typed name survives Ctrl/Cmd+2: {}", ui.get_ed_name());
     ui.invoke_revert();
     ui.invoke_page_picked(0);
     assert!(!ui.get_ed_dirty());
-    click(490.0, 95.0);
+    click(100.0, 95.0);
     type_text("W");
     chord(slint::platform::Key::Control, "s");
     let saved = ui.get_ed_name().to_string();
@@ -477,7 +477,7 @@ fn ui_flows() {
 
     // a page change that does not go through open-area (sub-nav, looper toggle) also keeps the shortcuts
     ui.invoke_page_picked(0);
-    click(490.0, 95.0);
+    click(100.0, 95.0);
     ui.invoke_page_picked(6);
     chord(slint::platform::Key::Control, "k");
     assert!(ui.get_show_picker(), "Ctrl/Cmd+K works after page-picked took the focused field away");
