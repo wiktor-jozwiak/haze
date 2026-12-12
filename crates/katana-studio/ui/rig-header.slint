@@ -6,6 +6,7 @@ import { Menu, Pick } from "parts.slint";
 
 export component RigHeader inherits HorizontalLayout {
     in property <string> nav-title;
+    in property <string> mod-key: "Ctrl";
     in property <int> selected-index;
     in property <bool> hw-mode;
     in property <int> ab-slot;
@@ -207,14 +208,14 @@ export component RigHeader inherits HorizontalLayout {
                 ghost: true;
                 icon: Icons.undo;
                 enabled: can-undo;
-                tip: "Undo (Ctrl+Z)";
+                tip: "Undo (" + root.mod-key + "+Z)";
                 clicked => { undo(); }
             }
             Btn {
                 ghost: true;
                 icon: Icons.redo;
                 enabled: can-redo;
-                tip: "Redo (Ctrl+Y)";
+                tip: "Redo (" + root.mod-key + "+Y)";
                 clicked => { redo(); }
             }
         }

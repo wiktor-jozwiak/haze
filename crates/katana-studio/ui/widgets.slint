@@ -208,7 +208,10 @@ export component Toggle inherits Rectangle {
 export component SearchField inherits Rectangle {
     in-out property <string> text;
     out property <bool> focused: input.has-focus;
+    /// Enter and Esc hand the keyboard back to the shortcuts (not wanted where Esc closes the dialog around the field)
+    in property <bool> release-keys;
     callback edited(string);
+    callback focus-keys;
     public function focus-input() { input.focus(); }
     height: 34px;
     border-radius: T.r;
@@ -230,6 +233,13 @@ export component SearchField inherits Rectangle {
             vertical-alignment: center;
             single-line: true;
             edited => { root.edited(self.text); }
+            accepted => {
+                if root.release-keys { self.clear-focus(); root.focus-keys(); }
+            }
+            key-pressed(e) => {
+                if root.release-keys && e.text == Key.Escape { self.clear-focus(); root.focus-keys(); return accept; }
+                reject
+            }
         }
     }
     Text {

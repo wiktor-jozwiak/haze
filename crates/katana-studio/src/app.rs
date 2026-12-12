@@ -569,6 +569,10 @@ impl App {
         let dev = Device::spawn(|e| {
             let _ = slint::invoke_from_event_loop(move || with_app(|a| a.on_device(e)));
         });
+        if cfg!(target_os = "macos") {
+            ui.set_mod_key(s("Cmd"));
+            ui.set_alt_key(s("Option"));
+        }
         let rows = Rc::new(VecModel::default());
         ui.set_tones(ModelRc::from(rows.clone()));
         let pedals = Rc::new(VecModel::default());

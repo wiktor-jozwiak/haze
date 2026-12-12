@@ -7,6 +7,7 @@ import { EmptyState } from "art.slint";
 
 /// Setlists page: collections column | numbered songs of the selected one.
 export component SetlistsPage inherits HorizontalLayout {
+    callback focus-keys;
     in property <[NavItem]> nav;
     in property <string> nav-selected;
     in property <string> nav-title;
@@ -141,11 +142,15 @@ export component SetlistsPage inherits HorizontalLayout {
                             font-size: 30px;
                             font-weight: 700;
                             single-line: true;
-                            accepted => { self.clear-focus(); }
+                            accepted => {
+                                self.clear-focus();
+                                focus-keys();
+                            }
                             key-pressed(e) => {
                                 if e.text == Key.Escape {
                                     self.text = nm;
                                     self.clear-focus();
+                                    focus-keys();
                                     return accept;
                                 }
                                 reject

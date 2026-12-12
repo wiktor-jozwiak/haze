@@ -367,6 +367,7 @@ component VRule inherits Rectangle {
 
 export component PracticePage inherits VerticalLayout {
     in property <bool> engine;
+    callback focus-keys;
     // looper: 0 empty, 1 rec, 2 play, 3 dub, 4 stopped
     in property <int> loop-state;
     /// states of looper tracks 1..3 and the track the buttons act on (0..2)
@@ -1177,6 +1178,14 @@ export component PracticePage inherits VerticalLayout {
                             font-size: 12px;
                             single-line: true;
                             vertical-alignment: center;
+                            accepted => {
+                                self.clear-focus();
+                                focus-keys();
+                            }
+                            key-pressed(e) => {
+                                if e.text == Key.Escape { self.clear-focus(); focus-keys(); return accept; }
+                                reject
+                            }
                         }
                         if path.text == "" && !path.has-focus: Text {
                             x: 12px;

@@ -8,6 +8,7 @@ import { EmptyState } from "art.slint";
 /// Quick preset picker: a floating window over the rig, closed by a pick, Esc or a click outside.
 export component Picker inherits Rectangle {
     in property <string> nav-selected;
+    in property <string> mod-key: "Ctrl";
     in property <string> nav-title;
     in property <[Essential]> essentials;
     in property <[NavItem]> nav;
@@ -153,7 +154,7 @@ export component Picker inherits Rectangle {
                         vertical-alignment: center;
                     }
                     Text {
-                        text: "Esc to close · Ctrl+K to open";
+                        text: "Esc to close · " + root.mod-key + "+K to open";
                         color: T.text-3;
                         font-size: 12px;
                         vertical-alignment: center;

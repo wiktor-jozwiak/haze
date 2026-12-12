@@ -379,11 +379,15 @@ export component MainWindow inherits Window {
     changed page => {
         if page >= 1 && page <= 3 { lib-page = page; }
         if page == 4 || page == 6 || page == 7 { prac-page = page; }
+        // any page change (sub-nav, looper toggle) can destroy the focused text field: keep the shortcuts working
+        if !modal-open { keys.focus(); }
     }
     // PC FX only exists on the PC engine: leave its page when the engine goes
     changed hw-mode => { if hw-mode && page == 5 { page-picked(0); } }
     public function open-area(a: int) {
         page-picked(a == 0 ? 0 : a == 1 ? lib-page : prac-page);
+        // the page change can take a focused text field away: keep the shortcuts working
+        keys.focus();
     }
     property <[SubItem]> sub-items: area == 0
         ? [{ text: "Chain", page: 0, tab: -1 }, { text: "PC FX", page: 5, tab: -1 }]
@@ -408,7 +412,7 @@ export component MainWindow inherits Window {
     property <length> opt-x;
     property <length> opt-y;
 
-    property <int> confirm-slot: -1;
+    in-out property <int> confirm-slot: -1;
     property <bool> show-import;
     property <bool> show-loop-import;
     property <bool> show-tags;
@@ -421,606 +425,34 @@ export component MainWindow inherits Window {
     /// stage view over everything, window goes full screen
     in-out property <bool> live-open;
     full-screen: live-open;
+    in property <string> mod-key: "Ctrl";
+    in property <string> alt-key: "Alt";
 
     /// knob of the selected block driven from the keyboard (1-3 picks it, ↑/↓ turn it), -1 none
     property <int> knob-sel: -1;
 
-    Panel {
-        width: parent.width;
-        height: parent.height;
-    }
-    VerticalLayout {
-        // ================================================= top bar: areas | now | engine
-        TopBar {
-            z: 10; // its tooltips hang over the page below
-            area: root.area;
-            compact: root.bar-compact;
-            library-count: nav.length > 1 ? nav[1].count : "";
-            has-selection: has-selection;
-            ed-name: ed-name;
-            ed-dirty: ed-dirty;
-            ed-live: ed-live;
-            hw-mode: hw-mode;
-            connected: connected;
-            conn-text: conn-text;
-            amp-label: amp-label;
-            busy-text: busy-text;
-            busy-progress: busy-progress;
-            audio-running: audio-running;
-            audio-latency: audio-latency;
-            di-on: di-on;
-            in-level: in-level;
-            out-level: out-level;
-            in-clip: in-clip;
-            out-clip: out-clip;
-            area-picked(a) => { root.open-area(a); }
-            mode-picked(h) => { mode-picked(h); }
-            connect => { connect(); }
-            di-toggled(on) => { di-toggled(on); }
-            audio-settings => { settings.show(); }
-            keys => { show-keys = true; }
-            settings => { settings.show(); }
-        }
-        // ================================================= sub-navigation: the pages of the area
-        // the amp rig has one page only while the PC engine is off: nothing to choose
-        if !(root.area == 0 && hw-mode): SubNav {
-            items: root.sub-items;
-            page: page;
-            practice-tab: practice-tab;
-            context: root.sub-context;
-            picked(p, t) => {
-                if t >= 0 { practice-tab-picked(t); }
-                page-picked(p);
-            }
-        }
+    /// true while a dialog or the Live view is open: the global shortcuts stay quiet
+    property <bool> modal-open: show-options || show-import || show-loop-import || show-tags || show-keys || show-unsaved || show-telemetry || show-t3k || show-t3k-key || show-ir-lib || show-slot-picker || show-picker || live-open || confirm-slot >= 0 || (add-tone >= 0 && add-tone < tones.length);
 
-        HorizontalLayout {
-            vertical-stretch: 1;
-            padding-top: 4px;
-            padding-left: 12px;
-            padding-right: 12px;
-            padding-bottom: 4px;
-
-            VerticalLayout {
-            horizontal-stretch: 1;
-            spacing: 0px;
-            // ============================================= page: Rig
-            if page == 0: VerticalLayout {
-            vertical-stretch: 1;
-            // ============================================= stage: tone header + signal chain
-            stage := Rectangle {
-                property <length> deck-h: 326px;
-                vertical-stretch: 0;
-                min-height: deck-h;
-                max-height: deck-h;
-
-                if !has-selection: EmptyState {
-                    art: 0;
-                    compact: true;
-                    title: "No preset loaded";
-                    body: lib-empty ? "Your library is empty. Start from a ready-made rig and shape it here, or import presets you already have."
-                        : "Pick one of your presets, or start from a ready-made rig and shape it here.";
-                    // the primary button always leads somewhere: with an empty library that is not the picker
-                    Btn {
-                        primary: true;
-                        text: lib-empty ? "Start from a starter rig" : "Browse presets  ·  Ctrl+K";
-                        clicked => { if lib-empty { page-picked(3); } else { show-picker = true; } }
-                    }
-                    Btn {
-                        text: lib-empty ? "Import presets…" : "Start from a starter rig";
-                        clicked => { if lib-empty { show-import = true; } else { page-picked(3); } }
-                    }
-                }
-                if has-selection: VerticalLayout {
-                    padding-left: 24px;
-                    padding-right: 24px;
-                    padding-top: 10px;
-                    padding-bottom: 14px;
-                    spacing: 0px;
-
-                    // ---------- tone header
-                    RigHeader {
-                        nav-title: nav-title;
-                        selected-index: selected-index;
-                        hw-mode: hw-mode;
-                        ab-slot: ab-slot;
-                        ab-has-b: ab-has-b;
-                        connected: connected;
-                        ed-name: ed-name;
-                        ed-fav: ed-fav;
-                        ed-tags: ed-tags;
-                        ed-dirty: ed-dirty;
-                        ed-live: ed-live;
-                        ed-amp-name: ed-amp-name;
-                        ed-fx-on: ed-fx-on;
-                        ed-fx-all: ed-fx-all;
-                        can-undo: can-undo;
-                        can-redo: can-redo;
-                        tone-count: tones.length;
-                        rename(a) => { rename(a); }
-                        toggle-fav() => { toggle-fav(); }
-                        audition() => { audition(); }
-                        save() => { save(); }
-                        save-copy() => { save-copy(); }
-                        revert() => { revert(); }
-                        delete-tone() => { delete-tone(); }
-                        export-tone() => { export-tone(); }
-                        ab-picked(a) => { ab-picked(a); }
-                        tone-step(a) => { tone-step(a); }
-                        undo() => { undo(); }
-                        redo() => { redo(); }
-                        open-picker => { show-picker = true; }
-                        open-slot-picker => { show-slot-picker = true; }
-                        open-discord => { root.open-discord(); }
-                        open-tags => { show-tags = true; }
-                        focus-keys => { focus-keys(); }
-                    }
-
-                    Rectangle { height: 12px; }
-
-                    SignalChain {
-                        pedals: pedals;
-                        pedal-selected: pedal-selected;
-                        insp-open: insp-open;
-                        drop-ok: drop-ok;
-                        ed-chain-name: ed-chain-name;
-                        ed-live: ed-live;
-                        chain-presets: chain-presets;
-                        knob-sel <=> knob-sel;
-                        chain-preset(i) => { chain-preset(i); }
-                        pedal-clicked(i) => { pedal-clicked(i); }
-                        pedal-toggled(i) => { pedal-toggled(i); }
-                        pedal-drag-start(i) => { pedal-drag-start(i); }
-                        pedal-dropped(a, b) => { pedal-dropped(a, b); }
-                        pedal-knob-set(i, k, x) => { pedal-knob-set(i, k, x); }
-                        pedal-knob-step(i, k, d) => { pedal-knob-step(i, k, d); }
-                    }
-                    Rectangle { vertical-stretch: 1; }
-                }
-            }
-
-            // ---------- inspector: docked under the stage, always shows the selected block
-            dock := Rectangle {
-                vertical-stretch: 1;
-                min-height: 280px;
-                clip: true;
-                if insp-open: insp := Inspector {
-                    x: 0;
-                    y: 12px;
-                    width: parent.width;
-                    height: parent.height - 12px;
-                    title: insp-title;
-                    subtitle: insp-subtitle;
-                    hue: insp-hue;
-                    kind: insp-kind;
-                    ink: insp-ink;
-                    has-sw: insp-has-sw;
-                    on: insp-on;
-                    variant: insp-variant;
-                    has-types: insp-types.length > 0;
-                    sections: insp-sections;
-                    section: insp-section;
-                    params: insp-params;
-                    params-h: insp-params-h;
-                    cols: insp-cols;
-                    head-row: insp-head-row;
-                    is-amp: insp-is-amp;
-                    amp-family: ed-amp-family;
-                    amp-var: ed-amp-var;
-                    gen3: ed-gen3;
-                    dsp-voicing: dsp-voicing;
-                    extra: insp-extra;
-                    eq-curve: insp-eq-curve;
-                    eq-fill: insp-eq-fill;
-                    delay-ms: insp-delay-ms;
-                    bpm: bpm;
-                    delay-sync(ms) => { insp-delay-sync(ms); }
-                    tap => { root.tap(); }
-                    toggle(v) => { insp-toggle(v); }
-                    variant-picked(i) => { insp-variant-picked(i); }
-                    type-request => {
-                        opt-x = insp.anchor-x;
-                        opt-y = insp.anchor-y;
-                        opt-anchored = true;
-                        insp-type-request();
-                    }
-                    section-picked(i) => { insp-section-picked(i); }
-                    param(i, v) => { insp-param(i, v); }
-                    enum-request(i) => {
-                        opt-x = insp.anchor-x;
-                        opt-y = insp.anchor-y;
-                        opt-anchored = true;
-                        insp-enum-request(i);
-                    }
-                    family-picked(f) => { amp-family(f); }
-                    variation-toggled(v) => { amp-variation(v); }
-                    dsp-voicing-picked(v) => { dsp-voicing-picked(v); }
-                }
-            }
-
-            // ---------- amp channels, under the inspector (only when an amp is there to talk to)
-            if connected && hw-mode: HorizontalLayout {
-                height: 48px;
-                padding-top: 8px;
-                spacing: 4px;
-                for sl[i] in slots: SlotChip {
-                    horizontal-stretch: 1;
-                    slot: sl;
-                    clicked => { select-slot(i); }
-                    pull => { pull-slot(i); }
-                    push => { if has-selection { confirm-slot = i; } }
-                }
-            }
-
-            }
-
-            // ============================================= page: Library
-            if page == 1: LibraryPage {
-                vertical-stretch: 1;
-                nav-selected: nav-selected;
-                tones: tones;
-                selected-index: selected-index;
-                tag: tag;
-                connected: connected;
-                user-tags: user-tags;
-                sort: sort;
-                sort-picked(v) => { root.sort-picked(v); }
-                query <=> root.query;
-                nav-clicked(id) => { root.nav-clicked(id); }
-                search(q) => { root.search(q); }
-                tag-picked(t) => { root.tag-picked(t); }
-                import-request => { show-import = true; }
-                backup-amp => { root.backup-amp(); }
-                export-list => { root.export-list(); }
-                tone-clicked(i) => { root.tone-clicked(i); }
-                tone-opened(i) => {
-                    root.tone-clicked(i);
-                    root.page-picked(0);
-                }
-                tone-fav(i) => { root.tone-fav(i); }
-                tone-add(i) => { add-tone = i; }
-                tone-trash(i) => { root.tone-trash(i); }
-            }
-
-            // ============================================= page: Setlists (collections | numbered songs)
-            if page == 2: SetlistsPage {
-                vertical-stretch: 1;
-                nav: nav;
-                nav-selected: nav-selected;
-                nav-title: nav-title;
-                tones: tones;
-                selected-index: selected-index;
-                has-selection: has-selection;
-                connected: connected;
-                nav-clicked(id) => { root.nav-clicked(id); }
-                set-new => { root.set-new(); }
-                set-rename(n) => { root.set-rename(n); }
-                set-add-current => { root.set-add-current(); }
-                live => { live-open = true; }
-                browse => { page-picked(1); }
-                export-list => { root.export-list(); }
-                write-setlist => { root.write-setlist(); }
-                tone-clicked(i) => { root.tone-clicked(i); }
-                tone-opened(i) => {
-                    root.tone-clicked(i);
-                    root.page-picked(0);
-                }
-                song-move(i, d) => { root.song-move(i, d); }
-                song-remove(i) => { root.song-remove(i); }
-            }
-
-            // ============================================= page: Starter rigs (ready-made chains)
-            if page == 3: StartersPage {
-                vertical-stretch: 1;
-                templates: templates;
-                used(i) => { template-use(i); }
-            }
-
-            // ============================================= page: PC FX
-            if page == 5: PcFxPage {
-                vertical-stretch: 1;
-                engine: !T.hw && audio-running;
-                cards: pcfx-cards;
-                bpm: pcfx-bpm;
-                toggled(c) => { pcfx-toggled(c); }
-                set(c, i, v) => { pcfx-set(c, i, v); }
-            }
-
-            // ============================================= page: Tuner
-            if page == 4: TunerPage {
-                vertical-stretch: 1;
-                engine: !T.hw && audio-running;
-                active: tuner-active;
-                note: tuner-note;
-                octave: tuner-octave;
-                cents: tuner-needle;
-                hz: tuner-hz;
-                target: tuner-target;
-                target-hz: tuner-target-hz;
-                strobe: tuner-strobe;
-                strings: tuner-strings;
-                tuning-name: tuner-tuning-name;
-                reference: tuner-reference;
-                mute: tuner-mute;
-                chromatic: tuner-chromatic;
-                tuning-request => { tuner-tuning-request(); }
-                reference-changed(r) => { tuner-reference-changed(r); }
-                mute-toggled(m) => { tuner-mute-toggled(m); }
-                mode-picked(c) => { tuner-mode-picked(c); }
-                engine-request => { mode-picked(false); }
-            }
-
-            // ============================================= page: Neck
-            if page == 7: NeckPage {
-                vertical-stretch: 1;
-                engine: !T.hw && audio-running;
-                active: tuner-active;
-                note: tuner-note;
-                octave: tuner-octave;
-                cents: tuner-cents;
-                tuning-name: tuner-tuning-name;
-                neck-strings: neck-strings;
-                neck-dots: neck-dots;
-                neck-live: neck-live;
-                neck-key: neck-key;
-                neck-scales: neck-scales;
-                scale-index: neck-scale-index;
-                neck-notes: neck-notes;
-                live-pc: neck-live-pc;
-                tuning-request => { tuner-tuning-request(); }
-                key-picked(k) => { neck-key-picked(k); }
-                scale-picked(i) => { neck-scale-picked(i); }
-            }
-
-
-            // ============================================= page: Practice
-            if page == 6: PracticePage {
-                vertical-stretch: 1;
-                engine: !T.hw && audio-running;
-                loop-state: loop-state;
-                loop-tracks: loop-tracks;
-                loop-track: loop-track;
-                loop-track-picked(k) => { root.loop-track-picked(k); }
-                loop-progress: loop-progress;
-                loop-time: loop-time;
-                loop-wait: loop-wait;
-                drum-on: drum-on;
-                drum-pattern: drum-pattern;
-                groove-names: groove-names;
-                groove-names-b: groove-names-b;
-                user-slot: user-slot;
-                user-len: user-len;
-                bpm: bpm;
-                drum-step: drum-step;
-                bar-len: bar-len;
-                beat-steps: beat-steps;
-                bar-group: bar-group;
-                time-sig: time-sig;
-                count-in: count-in;
-                loop-sync: loop-sync;
-                trainer-on: trainer-on;
-                trainer-step: trainer-step;
-                trainer-bars: trainer-bars;
-                trainer-target: trainer-target;
-                drum-rows: drum-rows;
-                mix-bus: mix-bus;
-                mix-kit: mix-kit;
-                kit-tune: kit-tune;
-                kit-decay: kit-decay;
-                kit-swing: kit-swing;
-                kit-human: kit-human;
-                kit-fills: kit-fills;
-                ir-name: ir-name;
-                di-name: di-name;
-                tab: practice-tab;
-                tab-picked(t) => { root.practice-tab-picked(t); }
-                loop-action(a) => {
-                    if a == 6 { show-loop-import = true; } else { root.loop-action(a); }
-                }
-                drum-toggled(o) => { root.drum-toggled(o); }
-                drum-pattern-picked(i) => { root.drum-pattern-picked(i); }
-                user-slot-picked(i) => { root.user-slot-picked(i); }
-                user-len-picked(n) => { root.user-len-picked(n); }
-                user-copy => { root.user-copy(); }
-                user-clear => { root.user-clear(); }
-                drum-cell(r, st, v) => { root.drum-cell(r, st, v); }
-                bpm-changed(b) => { root.bpm-changed(b); }
-                tap => { root.tap(); }
-                time-sig-picked(i) => { root.time-sig-picked(i); }
-                count-in-toggled(o) => { root.count-in-toggled(o); }
-                loop-sync-toggled(o) => { root.loop-sync-toggled(o); }
-                trainer-toggled(o) => { root.trainer-toggled(o); }
-                trainer-set(a, b, c) => { root.trainer-set(a, b, c); }
-                mix-set(c, v) => { root.mix-set(c, v); }
-                mix-mute(c) => { root.mix-mute(c); }
-                mix-reset(c) => { root.mix-reset(c); }
-                kit-set(k, v) => { root.kit-set(k, v); }
-                load-ir(f) => { root.load-ir(f); }
-                ir-step(d) => { root.ir-step(d); }
-                t3k-pick => { root.t3k-pick(); }
-                ir-library => { root.ir-library(); }
-                load-di(f) => { root.load-di(f); }
-                engine-request => { mode-picked(false); }
-            }
-
-            // ---------- status bar: Practice key, looper / drum state, tuner readout
-            PracticeDrawer {
-                open: page == 6;
-                engine: !T.hw && audio-running;
-                loop-state: loop-state;
-                loop-time: loop-time;
-                loop-wait: loop-wait;
-                drum-on: drum-on;
-                bpm: bpm;
-                show-tuner: !hw-mode;
-                tuner-note: tuner-active ? tuner-note + tuner-octave : tuner-note;
-                tuner-cents: tuner-cents;
-                tuner-active: tuner-active;
-                toggled(o) => { page-picked(o ? 6 : 0); }
-                engine-request => { mode-picked(false); }
-            }
-            // ---------- subtle footer: version, update, Discord, GitHub star
-            Rectangle {
-                height: 26px;
-                Rectangle {
-                    y: 0px;
-                    height: 1px;
-                    width: 100%;
-                    background: T.line;
-                }
-                HorizontalLayout {
-                    padding-left: 6px;
-                    padding-right: 6px;
-                    padding-top: 2px;
-                    spacing: 14px;
-                    HorizontalLayout {
-                        spacing: 8px;
-                        Text {
-                            text: "Haze v" + app-version;
-                            color: T.text-3;
-                            font-family: T.mono;
-                            font-size: 10.5px;
-                            vertical-alignment: center;
-                        }
-                        if new-version != "": TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => { update-download(); }
-                            Text {
-                                text: "·  Update " + new-version + " available";
-                                color: T.accent;
-                                font-family: T.mono;
-                                font-size: 10.5px;
-                                vertical-alignment: center;
-                            }
-                        }
-                    }
-                    Rectangle { horizontal-stretch: 1; }
-                    dt := TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => { open-discord(); }
-                        HorizontalLayout {
-                            spacing: 5px;
-                            VerticalLayout { alignment: center; Icon { d: Icons.discord; size: 12px; tint: dt.has-hover ? T.text-2 : T.text-3; } }
-                            Text {
-                                text: "Discord";
-                                color: dt.has-hover ? T.text-2 : T.text-3;
-                                font-size: 10.5px;
-                                vertical-alignment: center;
-                            }
-                        }
-                    }
-                    gt := TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => { open-github(); }
-                        HorizontalLayout {
-                            spacing: 5px;
-                            VerticalLayout { alignment: center; Icon { d: Icons.github; size: 12px; tint: gt.has-hover ? T.text-2 : T.text-3; } }
-                            Text {
-                                text: "Enjoying Haze? Star on GitHub ★";
-                                color: gt.has-hover ? T.text-2 : T.text-3;
-                                font-size: 10.5px;
-                                vertical-alignment: center;
-                            }
-                        }
-                    }
-                }
-            }
-            }
-        }
-
-    }
-
-    // Spacebar: DI player transport (standalone). Text fields keep their own spaces.
-    keys := FocusScope {
-        x: 0;
-        y: 0;
-        width: 0;
-        height: 0;
-        init => { self.focus(); }
-        key-pressed(e) => {
-            if e.modifiers.control && (e.text == "k" || e.text == "K") {
-                show-picker = true;
-                return accept;
-            }
-            if e.modifiers.control && (e.text == "1" || e.text == "2" || e.text == "3") {
-                open-area(e.text == "1" ? 0 : e.text == "2" ? 1 : 2);
-                return accept;
-            }
-            if e.modifiers.control && (e.text == "s" || e.text == "S") {
-                if ed-dirty { save(); }
-                return accept;
-            }
-            if e.modifiers.control && (e.text == "z" || e.text == "Z") {
-                if e.modifiers.shift { redo(); } else { undo(); }
-                return accept;
-            }
-            if e.modifiers.control && (e.text == "y" || e.text == "Y") {
-                redo();
-                return accept;
-            }
-            if e.text == Key.F1 || e.text == "?" {
-                show-keys = true;
-                return accept;
-            }
-            if e.modifiers.control && (e.text == "i" || e.text == "I") {
-                ir-library();
-                return accept;
-            }
-            if e.modifiers.control && (e.text == "l" || e.text == "L") {
-                live-open = true;
-                return accept;
-            }
-            // chain by keyboard (Rig): ← → pick a block, Alt+← → move it, Enter bypasses it
-            if page == 0 && pedals.length > 0 && (e.text == Key.LeftArrow || e.text == Key.RightArrow) {
-                if e.modifiers.alt {
-                    if pedal-selected >= 0 && pedals[pedal-selected].movable {
-                        pedal-dropped(pedal-selected, e.text == Key.LeftArrow ? pedal-selected - 1 : pedal-selected + 2);
-                    }
-                } else {
-                    knob-sel = -1;
-                    pedal-clicked(Math.max(0, Math.min(pedals.length - 1, (pedal-selected < 0 ? (e.text == Key.RightArrow ? -1 : pedals.length) : pedal-selected) + (e.text == Key.LeftArrow ? -1 : 1))));
-                }
-                return accept;
-            }
-            if page == 0 && pedal-selected >= 0 && pedal-selected < pedals.length && !e.modifiers.control && !e.modifiers.alt
-                && (e.text == "1" || e.text == "2" || e.text == "3") {
-                if pedals[pedal-selected].knobs.length >= (e.text == "1" ? 1 : e.text == "2" ? 2 : 3) {
-                    knob-sel = e.text == "1" ? 0 : e.text == "2" ? 1 : 2;
-                }
-                return accept;
-            }
-            if page == 0 && knob-sel >= 0 && pedal-selected >= 0 && (e.text == Key.UpArrow || e.text == Key.DownArrow) {
-                pedal-knob-step(pedal-selected, knob-sel, e.text == Key.UpArrow ? 1 : -1);
-                return accept;
-            }
-            if knob-sel >= 0 && e.text == Key.Escape {
-                knob-sel = -1;
-                return accept;
-            }
-            if page == 0 && (e.text == Key.Return) && pedal-selected >= 0 && pedal-selected < pedals.length && pedals[pedal-selected].has-sw {
-                pedal-toggled(pedal-selected);
-                return accept;
-            }
-            if e.text == " " {
-                transport();
-                return accept;
-            }
-            reject
-        }
-    }
-
-    // ================================================= overlays
-    // value lists (model, type, audio device, tuning…): centred over the window like the preset picker,
-    // so the list never lands somewhere unrelated to what was clicked
-    if show-options: OptionsOverlay {
-        options: popup-options;
-        title: popup-title;
-        anchored: opt-anchored;
-        anchor-x: opt-x;
-        anchor-y: opt-y;
-        closed => { show-options = false; opt-anchored = false; }
-        picked(v) => { popup-picked(v); }
-    }
+    // a dialog that closes takes its focused element with it: give the shortcuts the keyboard back
+    changed show-picker => { if !show-picker && !modal-open { keys.focus(); } }
+    changed show-slot-picker => { if !show-slot-picker && !modal-open { keys.focus(); } }
+    changed show-unsaved => { if !show-unsaved && !modal-open { keys.focus(); } }
+    changed show-options => { if !show-options && !modal-open { keys.focus(); } }
+    changed show-import => { if !show-import && !modal-open { keys.focus(); } }
+    changed show-loop-import => { if !show-loop-import && !modal-open { keys.focus(); } }
+    changed show-tags => { if !show-tags && !modal-open { keys.focus(); } }
+    changed show-telemetry => { if !show-telemetry && !modal-open { keys.focus(); } }
+    changed show-t3k => { if !show-t3k && !modal-open { keys.focus(); } }
+    changed show-t3k-key => { if !show-t3k-key && !modal-open { keys.focus(); } }
+    changed show-keys => { if !show-keys && !modal-open { keys.focus(); } }
+    changed live-open => { if !live-open && !modal-open { keys.focus(); } }
+    // Ctrl/Cmd+S: a focused name field commits in its own change handler when it loses the focus.
+    // The save runs one round of change handlers later, so it sees the committed name.
+    property <int> save-request;
+    property <int> save-now;
+    changed save-request => { save-now += 1; }
+    changed save-now => { if ed-dirty { save(); } }
 
     // settings: appearance and the PC engine's audio, one place
     settings := PopupWindow {
@@ -1056,171 +488,783 @@ export component MainWindow inherits Window {
         }
     }
 
-    if show-picker: Picker {
-        nav: nav;
-        hw-mode: hw-mode;
-        arrows-amp <=> root.arrows-amp;
-        nav-selected: nav-selected;
-        nav-title: nav-title;
-        essentials: essentials;
-        tones: tones;
-        selected-index: selected-index;
-        query <=> root.query;
-        close => { show-picker = false; }
-        search(q) => { root.search(q); }
-        nav-clicked(id) => { root.nav-clicked(id); }
-        essential-clicked(id) => {
-            root.essential-clicked(id);
-            show-picker = false;
+    // Shortcuts: the scope is the parent of the window content, so keys reach it from every focused element.
+    keys := FocusScope {
+        width: 100%;
+        height: 100%;
+        init => { self.focus(); }
+        // Cmd/Ctrl shortcuts run before the focused element, but not while a dialog is open
+        capture-key-pressed(e) => {
+            if modal-open || !e.modifiers.control { return reject; }
+            if e.text == "k" || e.text == "K" {
+                show-picker = true;
+                return accept;
+            }
+            if e.text == "1" || e.text == "2" || e.text == "3" {
+                open-area(e.text == "1" ? 0 : e.text == "2" ? 1 : 2);
+                return accept;
+            }
+            if e.text == "s" || e.text == "S" {
+                // a focused name field commits when it loses the focus: let it, then save
+                keys.focus();
+                save-request += 1;
+                return accept;
+            }
+            if e.text == "i" || e.text == "I" {
+                ir-library();
+                return accept;
+            }
+            if e.text == "l" || e.text == "L" {
+                live-open = true;
+                return accept;
+            }
+            reject
         }
-        tone-clicked(i) => {
-            root.tone-clicked(i);
-            show-picker = false;
+        key-pressed(e) => {
+            // dialogs reject the keys they do not use: nothing may reach the rig behind them
+            if modal-open { return reject; }
+            if e.modifiers.control && (e.text == "z" || e.text == "Z") {
+                if e.modifiers.shift { redo(); } else { undo(); }
+                return accept;
+            }
+            if e.modifiers.control && (e.text == "y" || e.text == "Y") {
+                redo();
+                return accept;
+            }
+            if e.text == Key.F1 || e.text == "?" {
+                show-keys = true;
+                return accept;
+            }
+            // chain by keyboard (Rig): ← → pick a block, Alt+← → move it, Enter bypasses it
+            if page == 0 && pedals.length > 0 && (e.text == Key.LeftArrow || e.text == Key.RightArrow) {
+                if e.modifiers.alt {
+                    if pedal-selected >= 0 && pedals[pedal-selected].movable {
+                        pedal-dropped(pedal-selected, e.text == Key.LeftArrow ? pedal-selected - 1 : pedal-selected + 2);
+                    }
+                } else {
+                    knob-sel = -1;
+                    pedal-clicked(Math.max(0, Math.min(pedals.length - 1, (pedal-selected < 0 ? (e.text == Key.RightArrow ? -1 : pedals.length) : pedal-selected) + (e.text == Key.LeftArrow ? -1 : 1))));
+                }
+                return accept;
+            }
+            if page == 0 && pedal-selected >= 0 && pedal-selected < pedals.length && !e.modifiers.control && !e.modifiers.alt
+                && (e.text == "1" || e.text == "2" || e.text == "3") {
+                if pedals[pedal-selected].knobs.length >= (e.text == "1" ? 1 : e.text == "2" ? 2 : 3) {
+                    knob-sel = e.text == "1" ? 0 : e.text == "2" ? 1 : 2;
+                }
+                return accept;
+            }
+            if page == 0 && knob-sel >= 0 && pedal-selected >= 0 && (e.text == Key.UpArrow || e.text == Key.DownArrow) {
+                pedal-knob-step(pedal-selected, knob-sel, e.text == Key.UpArrow ? 1 : -1);
+                return accept;
+            }
+            if knob-sel >= 0 && e.text == Key.Escape {
+                knob-sel = -1;
+                return accept;
+            }
+            if page == 0 && (e.text == Key.Return) && pedal-selected >= 0 && pedal-selected < pedals.length && pedals[pedal-selected].has-sw {
+                pedal-toggled(pedal-selected);
+                return accept;
+            }
+            // Space: DI player transport (standalone). Text fields keep their own spaces.
+            if e.text == " " {
+                transport();
+                return accept;
+            }
+            reject
         }
-    }
 
-    if show-slot-picker: SlotPicker {
-        name: ed-name;
-        slots: slots;
-        dismissed => { show-slot-picker = false; }
-        picked(i) => {
-            show-slot-picker = false;
-            confirm-slot = i;
+        Panel {
+            width: parent.width;
+            height: parent.height;
         }
-    }
+        VerticalLayout {
+            // ================================================= top bar: areas | now | engine
+            TopBar {
+                z: 10; // its tooltips hang over the page below
+                area: root.area;
+                compact: root.bar-compact;
+                library-count: nav.length > 1 ? nav[1].count : "";
+                has-selection: has-selection;
+                ed-name: ed-name;
+                ed-dirty: ed-dirty;
+                ed-live: ed-live;
+                hw-mode: hw-mode;
+                connected: connected;
+                conn-text: conn-text;
+                amp-label: amp-label;
+                busy-text: busy-text;
+                busy-progress: busy-progress;
+                audio-running: audio-running;
+                audio-latency: audio-latency;
+                di-on: di-on;
+                in-level: in-level;
+                out-level: out-level;
+                in-clip: in-clip;
+                out-clip: out-clip;
+                area-picked(a) => { root.open-area(a); }
+                mode-picked(h) => { mode-picked(h); }
+                connect => { connect(); }
+                di-toggled(on) => { di-toggled(on); }
+                audio-settings => { settings.show(); }
+                keys => { show-keys = true; }
+                settings => { settings.show(); }
+            }
+            // ================================================= sub-navigation: the pages of the area
+            // the amp rig has one page only while the PC engine is off: nothing to choose
+            if !(root.area == 0 && hw-mode): SubNav {
+                items: root.sub-items;
+                page: page;
+                practice-tab: practice-tab;
+                context: root.sub-context;
+                picked(p, t) => {
+                    if t >= 0 { practice-tab-picked(t); }
+                    page-picked(p);
+                }
+            }
 
-    if show-unsaved: UnsavedDialog {
-        name: ed-name;
-        dismissed => { unsaved-choice(2); }
-        choice(c) => { unsaved-choice(c); }
-    }
+            HorizontalLayout {
+                vertical-stretch: 1;
+                padding-top: 4px;
+                padding-left: 12px;
+                padding-right: 12px;
+                padding-bottom: 4px;
 
-    if confirm-slot >= 0: ConfirmWrite {
-        slot: slots[confirm-slot];
-        name: ed-name;
-        dismissed => { confirm-slot = -1; }
-        confirmed => {
-            write-slot(confirm-slot);
-            confirm-slot = -1;
+                VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 0px;
+                // ============================================= page: Rig
+                if page == 0: VerticalLayout {
+                vertical-stretch: 1;
+                // ============================================= stage: tone header + signal chain
+                stage := Rectangle {
+                    property <length> deck-h: 326px;
+                    vertical-stretch: 0;
+                    min-height: deck-h;
+                    max-height: deck-h;
+
+                    if !has-selection: EmptyState {
+                        art: 0;
+                        compact: true;
+                        title: "No preset loaded";
+                        body: lib-empty ? "Your library is empty. Start from a ready-made rig and shape it here, or import presets you already have."
+                            : "Pick one of your presets, or start from a ready-made rig and shape it here.";
+                        // the primary button always leads somewhere: with an empty library that is not the picker
+                        Btn {
+                            primary: true;
+                            text: lib-empty ? "Start from a starter rig" : "Browse presets  ·  " + mod-key + "+K";
+                            clicked => { if lib-empty { page-picked(3); } else { show-picker = true; } }
+                        }
+                        Btn {
+                            text: lib-empty ? "Import presets…" : "Start from a starter rig";
+                            clicked => { if lib-empty { show-import = true; } else { page-picked(3); } }
+                        }
+                    }
+                    if has-selection: VerticalLayout {
+                        padding-left: 24px;
+                        padding-right: 24px;
+                        padding-top: 10px;
+                        padding-bottom: 14px;
+                        spacing: 0px;
+
+                        // ---------- tone header
+                        RigHeader {
+                            mod-key: mod-key;
+                            nav-title: nav-title;
+                            selected-index: selected-index;
+                            hw-mode: hw-mode;
+                            ab-slot: ab-slot;
+                            ab-has-b: ab-has-b;
+                            connected: connected;
+                            ed-name: ed-name;
+                            ed-fav: ed-fav;
+                            ed-tags: ed-tags;
+                            ed-dirty: ed-dirty;
+                            ed-live: ed-live;
+                            ed-amp-name: ed-amp-name;
+                            ed-fx-on: ed-fx-on;
+                            ed-fx-all: ed-fx-all;
+                            can-undo: can-undo;
+                            can-redo: can-redo;
+                            tone-count: tones.length;
+                            rename(a) => { rename(a); }
+                            toggle-fav() => { toggle-fav(); }
+                            audition() => { audition(); }
+                            save() => { save(); }
+                            save-copy() => { save-copy(); }
+                            revert() => { revert(); }
+                            delete-tone() => { delete-tone(); }
+                            export-tone() => { export-tone(); }
+                            ab-picked(a) => { ab-picked(a); }
+                            tone-step(a) => { tone-step(a); }
+                            undo() => { undo(); }
+                            redo() => { redo(); }
+                            open-picker => { show-picker = true; }
+                            open-slot-picker => { show-slot-picker = true; }
+                            open-discord => { root.open-discord(); }
+                            open-tags => { show-tags = true; }
+                            focus-keys => { focus-keys(); }
+                        }
+
+                        Rectangle { height: 12px; }
+
+                        SignalChain {
+                            pedals: pedals;
+                            pedal-selected: pedal-selected;
+                            insp-open: insp-open;
+                            drop-ok: drop-ok;
+                            ed-chain-name: ed-chain-name;
+                            ed-live: ed-live;
+                            chain-presets: chain-presets;
+                            knob-sel <=> knob-sel;
+                            chain-preset(i) => { chain-preset(i); }
+                            pedal-clicked(i) => { pedal-clicked(i); }
+                            pedal-toggled(i) => { pedal-toggled(i); }
+                            pedal-drag-start(i) => { pedal-drag-start(i); }
+                            pedal-dropped(a, b) => { pedal-dropped(a, b); }
+                            pedal-knob-set(i, k, x) => { pedal-knob-set(i, k, x); }
+                            pedal-knob-step(i, k, d) => { pedal-knob-step(i, k, d); }
+                        }
+                        Rectangle { vertical-stretch: 1; }
+                    }
+                }
+
+                // ---------- inspector: docked under the stage, always shows the selected block
+                dock := Rectangle {
+                    vertical-stretch: 1;
+                    min-height: 280px;
+                    clip: true;
+                    if insp-open: insp := Inspector {
+                        x: 0;
+                        y: 12px;
+                        width: parent.width;
+                        height: parent.height - 12px;
+                        title: insp-title;
+                        subtitle: insp-subtitle;
+                        hue: insp-hue;
+                        kind: insp-kind;
+                        ink: insp-ink;
+                        has-sw: insp-has-sw;
+                        on: insp-on;
+                        variant: insp-variant;
+                        has-types: insp-types.length > 0;
+                        sections: insp-sections;
+                        section: insp-section;
+                        params: insp-params;
+                        params-h: insp-params-h;
+                        cols: insp-cols;
+                        head-row: insp-head-row;
+                        is-amp: insp-is-amp;
+                        amp-family: ed-amp-family;
+                        amp-var: ed-amp-var;
+                        gen3: ed-gen3;
+                        dsp-voicing: dsp-voicing;
+                        extra: insp-extra;
+                        eq-curve: insp-eq-curve;
+                        eq-fill: insp-eq-fill;
+                        delay-ms: insp-delay-ms;
+                        bpm: bpm;
+                        delay-sync(ms) => { insp-delay-sync(ms); }
+                        tap => { root.tap(); }
+                        toggle(v) => { insp-toggle(v); }
+                        variant-picked(i) => { insp-variant-picked(i); }
+                        type-request => {
+                            opt-x = insp.anchor-x;
+                            opt-y = insp.anchor-y;
+                            opt-anchored = true;
+                            insp-type-request();
+                        }
+                        section-picked(i) => { insp-section-picked(i); }
+                        param(i, v) => { insp-param(i, v); }
+                        enum-request(i) => {
+                            opt-x = insp.anchor-x;
+                            opt-y = insp.anchor-y;
+                            opt-anchored = true;
+                            insp-enum-request(i);
+                        }
+                        family-picked(f) => { amp-family(f); }
+                        variation-toggled(v) => { amp-variation(v); }
+                        dsp-voicing-picked(v) => { dsp-voicing-picked(v); }
+                    }
+                }
+
+                // ---------- amp channels, under the inspector (only when an amp is there to talk to)
+                if connected && hw-mode: HorizontalLayout {
+                    height: 48px;
+                    padding-top: 8px;
+                    spacing: 4px;
+                    for sl[i] in slots: SlotChip {
+                        horizontal-stretch: 1;
+                        slot: sl;
+                        clicked => { select-slot(i); }
+                        pull => { pull-slot(i); }
+                        push => { if has-selection { confirm-slot = i; } }
+                    }
+                }
+
+                }
+
+                // ============================================= page: Library
+                if page == 1: LibraryPage {
+                    focus-keys => { focus-keys(); }
+                    vertical-stretch: 1;
+                    nav-selected: nav-selected;
+                    tones: tones;
+                    selected-index: selected-index;
+                    tag: tag;
+                    connected: connected;
+                    user-tags: user-tags;
+                    sort: sort;
+                    sort-picked(v) => { root.sort-picked(v); }
+                    query <=> root.query;
+                    nav-clicked(id) => { root.nav-clicked(id); }
+                    search(q) => { root.search(q); }
+                    tag-picked(t) => { root.tag-picked(t); }
+                    import-request => { show-import = true; }
+                    backup-amp => { root.backup-amp(); }
+                    export-list => { root.export-list(); }
+                    tone-clicked(i) => { root.tone-clicked(i); }
+                    tone-opened(i) => {
+                        root.tone-clicked(i);
+                        root.page-picked(0);
+                    }
+                    tone-fav(i) => { root.tone-fav(i); }
+                    tone-add(i) => { add-tone = i; }
+                    tone-trash(i) => { root.tone-trash(i); }
+                }
+
+                // ============================================= page: Setlists (collections | numbered songs)
+                if page == 2: SetlistsPage {
+                    focus-keys => { focus-keys(); }
+                    vertical-stretch: 1;
+                    nav: nav;
+                    nav-selected: nav-selected;
+                    nav-title: nav-title;
+                    tones: tones;
+                    selected-index: selected-index;
+                    has-selection: has-selection;
+                    connected: connected;
+                    nav-clicked(id) => { root.nav-clicked(id); }
+                    set-new => { root.set-new(); }
+                    set-rename(n) => { root.set-rename(n); }
+                    set-add-current => { root.set-add-current(); }
+                    live => { live-open = true; }
+                    browse => { page-picked(1); }
+                    export-list => { root.export-list(); }
+                    write-setlist => { root.write-setlist(); }
+                    tone-clicked(i) => { root.tone-clicked(i); }
+                    tone-opened(i) => {
+                        root.tone-clicked(i);
+                        root.page-picked(0);
+                    }
+                    song-move(i, d) => { root.song-move(i, d); }
+                    song-remove(i) => { root.song-remove(i); }
+                }
+
+                // ============================================= page: Starter rigs (ready-made chains)
+                if page == 3: StartersPage {
+                    vertical-stretch: 1;
+                    templates: templates;
+                    used(i) => { template-use(i); }
+                }
+
+                // ============================================= page: PC FX
+                if page == 5: PcFxPage {
+                    vertical-stretch: 1;
+                    engine: !T.hw && audio-running;
+                    cards: pcfx-cards;
+                    bpm: pcfx-bpm;
+                    toggled(c) => { pcfx-toggled(c); }
+                    set(c, i, v) => { pcfx-set(c, i, v); }
+                }
+
+                // ============================================= page: Tuner
+                if page == 4: TunerPage {
+                    vertical-stretch: 1;
+                    engine: !T.hw && audio-running;
+                    active: tuner-active;
+                    note: tuner-note;
+                    octave: tuner-octave;
+                    cents: tuner-needle;
+                    hz: tuner-hz;
+                    target: tuner-target;
+                    target-hz: tuner-target-hz;
+                    strobe: tuner-strobe;
+                    strings: tuner-strings;
+                    tuning-name: tuner-tuning-name;
+                    reference: tuner-reference;
+                    mute: tuner-mute;
+                    chromatic: tuner-chromatic;
+                    tuning-request => { tuner-tuning-request(); }
+                    reference-changed(r) => { tuner-reference-changed(r); }
+                    mute-toggled(m) => { tuner-mute-toggled(m); }
+                    mode-picked(c) => { tuner-mode-picked(c); }
+                    engine-request => { mode-picked(false); }
+                }
+
+                // ============================================= page: Neck
+                if page == 7: NeckPage {
+                    vertical-stretch: 1;
+                    engine: !T.hw && audio-running;
+                    active: tuner-active;
+                    note: tuner-note;
+                    octave: tuner-octave;
+                    cents: tuner-cents;
+                    tuning-name: tuner-tuning-name;
+                    neck-strings: neck-strings;
+                    neck-dots: neck-dots;
+                    neck-live: neck-live;
+                    neck-key: neck-key;
+                    neck-scales: neck-scales;
+                    scale-index: neck-scale-index;
+                    neck-notes: neck-notes;
+                    live-pc: neck-live-pc;
+                    tuning-request => { tuner-tuning-request(); }
+                    key-picked(k) => { neck-key-picked(k); }
+                    scale-picked(i) => { neck-scale-picked(i); }
+                }
+
+
+                // ============================================= page: Practice
+                if page == 6: PracticePage {
+                    focus-keys => { focus-keys(); }
+                    vertical-stretch: 1;
+                    engine: !T.hw && audio-running;
+                    loop-state: loop-state;
+                    loop-tracks: loop-tracks;
+                    loop-track: loop-track;
+                    loop-track-picked(k) => { root.loop-track-picked(k); }
+                    loop-progress: loop-progress;
+                    loop-time: loop-time;
+                    loop-wait: loop-wait;
+                    drum-on: drum-on;
+                    drum-pattern: drum-pattern;
+                    groove-names: groove-names;
+                    groove-names-b: groove-names-b;
+                    user-slot: user-slot;
+                    user-len: user-len;
+                    bpm: bpm;
+                    drum-step: drum-step;
+                    bar-len: bar-len;
+                    beat-steps: beat-steps;
+                    bar-group: bar-group;
+                    time-sig: time-sig;
+                    count-in: count-in;
+                    loop-sync: loop-sync;
+                    trainer-on: trainer-on;
+                    trainer-step: trainer-step;
+                    trainer-bars: trainer-bars;
+                    trainer-target: trainer-target;
+                    drum-rows: drum-rows;
+                    mix-bus: mix-bus;
+                    mix-kit: mix-kit;
+                    kit-tune: kit-tune;
+                    kit-decay: kit-decay;
+                    kit-swing: kit-swing;
+                    kit-human: kit-human;
+                    kit-fills: kit-fills;
+                    ir-name: ir-name;
+                    di-name: di-name;
+                    tab: practice-tab;
+                    tab-picked(t) => { root.practice-tab-picked(t); }
+                    loop-action(a) => {
+                        if a == 6 { show-loop-import = true; } else { root.loop-action(a); }
+                    }
+                    drum-toggled(o) => { root.drum-toggled(o); }
+                    drum-pattern-picked(i) => { root.drum-pattern-picked(i); }
+                    user-slot-picked(i) => { root.user-slot-picked(i); }
+                    user-len-picked(n) => { root.user-len-picked(n); }
+                    user-copy => { root.user-copy(); }
+                    user-clear => { root.user-clear(); }
+                    drum-cell(r, st, v) => { root.drum-cell(r, st, v); }
+                    bpm-changed(b) => { root.bpm-changed(b); }
+                    tap => { root.tap(); }
+                    time-sig-picked(i) => { root.time-sig-picked(i); }
+                    count-in-toggled(o) => { root.count-in-toggled(o); }
+                    loop-sync-toggled(o) => { root.loop-sync-toggled(o); }
+                    trainer-toggled(o) => { root.trainer-toggled(o); }
+                    trainer-set(a, b, c) => { root.trainer-set(a, b, c); }
+                    mix-set(c, v) => { root.mix-set(c, v); }
+                    mix-mute(c) => { root.mix-mute(c); }
+                    mix-reset(c) => { root.mix-reset(c); }
+                    kit-set(k, v) => { root.kit-set(k, v); }
+                    load-ir(f) => { root.load-ir(f); }
+                    ir-step(d) => { root.ir-step(d); }
+                    t3k-pick => { root.t3k-pick(); }
+                    ir-library => { root.ir-library(); }
+                    load-di(f) => { root.load-di(f); }
+                    engine-request => { mode-picked(false); }
+                }
+
+                // ---------- status bar: Practice key, looper / drum state, tuner readout
+                PracticeDrawer {
+                    open: page == 6;
+                    engine: !T.hw && audio-running;
+                    loop-state: loop-state;
+                    loop-time: loop-time;
+                    loop-wait: loop-wait;
+                    drum-on: drum-on;
+                    bpm: bpm;
+                    show-tuner: !hw-mode;
+                    tuner-note: tuner-active ? tuner-note + tuner-octave : tuner-note;
+                    tuner-cents: tuner-cents;
+                    tuner-active: tuner-active;
+                    toggled(o) => { page-picked(o ? 6 : 0); }
+                    engine-request => { mode-picked(false); }
+                }
+                // ---------- subtle footer: version, update, Discord, GitHub star
+                Rectangle {
+                    height: 26px;
+                    Rectangle {
+                        y: 0px;
+                        height: 1px;
+                        width: 100%;
+                        background: T.line;
+                    }
+                    HorizontalLayout {
+                        padding-left: 6px;
+                        padding-right: 6px;
+                        padding-top: 2px;
+                        spacing: 14px;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Text {
+                                text: "Haze v" + app-version;
+                                color: T.text-3;
+                                font-family: T.mono;
+                                font-size: 10.5px;
+                                vertical-alignment: center;
+                            }
+                            if new-version != "": TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { update-download(); }
+                                Text {
+                                    text: "·  Update " + new-version + " available";
+                                    color: T.accent;
+                                    font-family: T.mono;
+                                    font-size: 10.5px;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                        dt := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { open-discord(); }
+                            HorizontalLayout {
+                                spacing: 5px;
+                                VerticalLayout { alignment: center; Icon { d: Icons.discord; size: 12px; tint: dt.has-hover ? T.text-2 : T.text-3; } }
+                                Text {
+                                    text: "Discord";
+                                    color: dt.has-hover ? T.text-2 : T.text-3;
+                                    font-size: 10.5px;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                        gt := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { open-github(); }
+                            HorizontalLayout {
+                                spacing: 5px;
+                                VerticalLayout { alignment: center; Icon { d: Icons.github; size: 12px; tint: gt.has-hover ? T.text-2 : T.text-3; } }
+                                Text {
+                                    text: "Enjoying Haze? Star on GitHub ★";
+                                    color: gt.has-hover ? T.text-2 : T.text-3;
+                                    font-size: 10.5px;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+                }
+                }
+            }
+
         }
-    }
 
-    if add-tone >= 0 && add-tone < tones.length: AddToSetlist {
-        name: tones[add-tone].name;
-        nav: nav;
-        n-sets: set-count;
-        dismissed => { add-tone = -1; }
-        picked(id) => {
-            tone-add-to(add-tone, id);
-            add-tone = -1;
+        // ================================================= overlays
+        // value lists (model, type, audio device, tuning…): centred over the window like the preset picker,
+        // so the list never lands somewhere unrelated to what was clicked
+        if show-options: OptionsOverlay {
+            options: popup-options;
+            title: popup-title;
+            anchored: opt-anchored;
+            anchor-x: opt-x;
+            anchor-y: opt-y;
+            closed => { show-options = false; opt-anchored = false; }
+            picked(v) => { popup-picked(v); }
         }
-    }
 
-    if show-ir-lib: IrLibrary {
-        rows: ir-lib-rows;
-        summary: ir-lib-summary;
-        empty-text: ir-lib-empty;
-        amps: ir-lib-amps;
-        folder: ir-lib-folder;
-        nam-on: ir-lib-nam-on;
-        tab: ir-lib-tab;
-        dismissed => {
-            show-ir-lib = false;
-            keys.focus();
+        if show-picker: Picker {
+            mod-key: mod-key;
+            nav: nav;
+            hw-mode: hw-mode;
+            arrows-amp <=> root.arrows-amp;
+            nav-selected: nav-selected;
+            nav-title: nav-title;
+            essentials: essentials;
+            tones: tones;
+            selected-index: selected-index;
+            query <=> root.query;
+            close => { show-picker = false; }
+            search(q) => { root.search(q); }
+            nav-clicked(id) => { root.nav-clicked(id); }
+            essential-clicked(id) => {
+                root.essential-clicked(id);
+                show-picker = false;
+            }
+            tone-clicked(i) => {
+                root.tone-clicked(i);
+                show-picker = false;
+            }
         }
-        tab-picked(i) => { ir-lib-tab-picked(i); }
-        play(p, i) => { ir-lib-play(p, i); }
-        fav(p, i) => { ir-lib-fav(p, i); }
-        trash(p) => { ir-lib-trash(p); }
-        open-url(p) => { ir-lib-open(p); }
-        t3k => { t3k-pick(); }
-        key => { t3k-key-request(); }
-    }
 
-    if show-t3k-key: T3kKeyDialog {
-        key: t3k-key;
-        error: t3k-key-error;
-        dismissed => { show-t3k-key = false; }
-        saved(k) => { t3k-key-saved(k); }
-    }
-
-    if show-t3k: T3kSplash {
-        dismissed => { show-t3k = false; }
-        confirmed => {
-            show-t3k = false;
-            t3k-continue();
+        if show-slot-picker: SlotPicker {
+            name: ed-name;
+            slots: slots;
+            dismissed => { show-slot-picker = false; }
+            picked(i) => {
+                show-slot-picker = false;
+                confirm-slot = i;
+            }
         }
-    }
 
-    // closing it without an answer asks again next start
-    if show-telemetry: TelemetryDialog {
-        dismissed => { show-telemetry = false; }
-        answered(v) => {
-            show-telemetry = false;
-            telemetry-picked(v);
+        if show-unsaved: UnsavedDialog {
+            name: ed-name;
+            dismissed => { unsaved-choice(2); }
+            choice(c) => { unsaved-choice(c); }
         }
-    }
 
-    if show-keys: KeysDialog {
-        dismissed => {
-            show-keys = false;
-            keys.focus();
+        if confirm-slot >= 0: ConfirmWrite {
+            slot: slots[confirm-slot];
+            name: ed-name;
+            dismissed => { confirm-slot = -1; }
+            confirmed => {
+                write-slot(confirm-slot);
+                confirm-slot = -1;
+            }
         }
-    }
 
-    if show-tags: TagsDialog {
-        name: ed-name;
-        tags: ed-tags;
-        dismissed => { show-tags = false; }
-        saved(t) => {
-            set-tags(t);
-            show-tags = false;
+        if add-tone >= 0 && add-tone < tones.length: AddToSetlist {
+            name: tones[add-tone].name;
+            nav: nav;
+            n-sets: set-count;
+            dismissed => { add-tone = -1; }
+            picked(id) => {
+                tone-add-to(add-tone, id);
+                add-tone = -1;
+            }
         }
-    }
 
-    if show-loop-import: ImportDialog {
-        title: "Import loop";
-        hint: "Path to a .wav file (any sample rate, mono or stereo, up to 60 s). It replaces the loop and starts playing.";
-        windows: false;
-        dismissed => { show-loop-import = false; }
-        import-path(p) => {
-            root.loop-import(p);
-            show-loop-import = false;
+        if show-ir-lib: IrLibrary {
+            rows: ir-lib-rows;
+            summary: ir-lib-summary;
+            empty-text: ir-lib-empty;
+            amps: ir-lib-amps;
+            folder: ir-lib-folder;
+            nam-on: ir-lib-nam-on;
+            tab: ir-lib-tab;
+            dismissed => {
+                show-ir-lib = false;
+                keys.focus();
+            }
+            tab-picked(i) => { ir-lib-tab-picked(i); }
+            play(p, i) => { ir-lib-play(p, i); }
+            fav(p, i) => { ir-lib-fav(p, i); }
+            trash(p) => { ir-lib-trash(p); }
+            open-url(p) => { ir-lib-open(p); }
+            t3k => { t3k-pick(); }
+            key => { t3k-key-request(); }
         }
-    }
 
-    if show-import: ImportDialog {
-        hint: import-hint;
-        dismissed => { show-import = false; }
-        import-windows => {
-            root.import-windows();
-            show-import = false;
+        if show-t3k-key: T3kKeyDialog {
+            key: t3k-key;
+            error: t3k-key-error;
+            dismissed => { show-t3k-key = false; }
+            saved(k) => { t3k-key-saved(k); }
         }
-        import-path(p) => {
-            root.import-path(p);
-            show-import = false;
+
+        if show-t3k: T3kSplash {
+            dismissed => { show-t3k = false; }
+            confirmed => {
+                show-t3k = false;
+                t3k-continue();
+            }
         }
-    }
 
-
-    if live-open: LiveView {
-        tones: tones;
-        selected-index: selected-index;
-        list-name: nav-title;
-        connected: connected;
-        step(d) => { tone-step(d); }
-        close => {
-            live-open = false;
-            keys.focus();
+        // closing it without an answer asks again next start
+        if show-telemetry: TelemetryDialog {
+            dismissed => { show-telemetry = false; }
+            answered(v) => {
+                show-telemetry = false;
+                telemetry-picked(v);
+            }
         }
-    }
 
-    if toast != "": Toast {
-        x: (root.width - self.width) / 2;
-        y: root.height - self.height - (connected ? 96px : 50px);
-        text: toast;
-        action: toast-action;
-        error: toast-error;
-        action-clicked => { toast-action-clicked(); }
+        if show-keys: KeysDialog {
+            mod-key: root.mod-key;
+            alt-key: root.alt-key;
+            dismissed => {
+                show-keys = false;
+                keys.focus();
+            }
+        }
+
+        if show-tags: TagsDialog {
+            name: ed-name;
+            tags: ed-tags;
+            dismissed => { show-tags = false; }
+            saved(t) => {
+                set-tags(t);
+                show-tags = false;
+            }
+        }
+
+        if show-loop-import: ImportDialog {
+            title: "Import loop";
+            hint: "Path to a .wav file (any sample rate, mono or stereo, up to 60 s). It replaces the loop and starts playing.";
+            windows: false;
+            dismissed => { show-loop-import = false; }
+            import-path(p) => {
+                root.loop-import(p);
+                show-loop-import = false;
+            }
+        }
+
+        if show-import: ImportDialog {
+            hint: import-hint;
+            dismissed => { show-import = false; }
+            import-windows => {
+                root.import-windows();
+                show-import = false;
+            }
+            import-path(p) => {
+                root.import-path(p);
+                show-import = false;
+            }
+        }
+
+
+        if live-open: LiveView {
+            tones: tones;
+            selected-index: selected-index;
+            list-name: nav-title;
+            connected: connected;
+            step(d) => { tone-step(d); }
+            close => {
+                live-open = false;
+                keys.focus();
+            }
+        }
+
+        if toast != "": Toast {
+            x: (root.width - self.width) / 2;
+            y: root.height - self.height - (connected ? 96px : 50px);
+            text: toast;
+            action: toast-action;
+            error: toast-error;
+            action-clicked => { toast-action-clicked(); }
+        }
     }
 }

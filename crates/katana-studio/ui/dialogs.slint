@@ -283,6 +283,8 @@ component KeyCap inherits Rectangle {
 export component KeysDialog inherits Modal {
     card-w: 740px;
     card-h: 404px;
+    in property <string> mod-key: "Ctrl";
+    in property <string> alt-key: "Alt";
     FocusScope {
         init => { self.focus(); }
         key-pressed(e) => {
@@ -309,15 +311,15 @@ export component KeysDialog inherits Modal {
             HorizontalLayout {
                 spacing: 28px;
                 for col in [
-                    [{ k: ["Ctrl", "K"], d: "Find a preset" }, { k: ["Ctrl", "Z"], d: "Undo" }, { k: ["Ctrl", "Y"], d: "Redo (Ctrl+Shift+Z too)" },
-                     { k: ["Ctrl", "1·2·3"], d: "Play / Library / Practice" }, { k: ["Ctrl", "S"], d: "Save the preset" }, { k: ["Ctrl", "L"], d: "Live view" }, { k: ["Ctrl", "I"], d: "IR library" },
+                    [{ k: [root.mod-key, "K"], d: "Find a preset" }, { k: [root.mod-key, "Z"], d: "Undo" }, { k: [root.mod-key, "Y"], d: "Redo (" + root.mod-key + "+Shift+Z too)" },
+                     { k: [root.mod-key, "1·2·3"], d: "Play / Library / Practice" }, { k: [root.mod-key, "S"], d: "Save the preset" }, { k: [root.mod-key, "L"], d: "Live view" }, { k: [root.mod-key, "I"], d: "IR library" },
                      { k: ["Space"], d: "Play / stop the DI loop (PC engine)" }, { k: ["F1"], d: "This card" },
                      { k: ["Dbl-click"], d: "Editor knob: type an exact value" }, { k: ["Backspace"], d: "Focused knob: back to the factory default" }],
                     [{ k: ["Click"], d: "Pedal: open it in the editor" }, { k: ["Footswitch"], d: "Bypass / switch on" },
                      { k: ["Drag", "↕"], d: "Knob on a pedal: turn it" }, { k: ["Scroll"], d: "Knob on a pedal: fine steps" },
                      { k: ["Drag", "↔"], d: "Pedal: move it in the chain" }, { k: ["← →"], d: "Live view: previous / next" },
                      { k: ["Dbl-click"], d: "Card or song: open on the Rig" },
-                     { k: ["←", "→"], d: "Rig: pick a block" }, { k: ["Alt", "← →"], d: "Rig: move the block" }, { k: ["Enter"], d: "Rig: bypass the block" },
+                     { k: ["←", "→"], d: "Rig: pick a block" }, { k: [root.alt-key, "← →"], d: "Rig: move the block" }, { k: ["Enter"], d: "Rig: bypass the block" },
                      { k: ["1·2·3", "↑ ↓"], d: "Rig: pick a knob, turn it" }]
                 ]: VerticalLayout {
                     horizontal-stretch: 1;

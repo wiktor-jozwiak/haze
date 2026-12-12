@@ -28,6 +28,9 @@ fn ui_flows() {
     let ui = MainWindow::new().unwrap();
     crate::app::App::install(&ui, lib);
     assert!(!ui.get_has_selection(), "empty library: nothing loaded");
+    let (m, a) = if cfg!(target_os = "macos") { ("Cmd", "Option") } else { ("Ctrl", "Alt") };
+    assert_eq!(ui.get_mod_key(), m);
+    assert_eq!(ui.get_alt_key(), a);
 
     // ---- starter rigs land in the library and load on the rig
     ui.invoke_page_picked(3);
@@ -116,6 +119,7 @@ fn ui_flows() {
     ui.set_live_open(true);
     ui.invoke_tone_step(1);
     assert_eq!(ui.get_selected_index(), 0);
+    ui.set_live_open(false);
 
     // ---- user tags: chips, filter, search
     ui.invoke_page_picked(1);
@@ -268,6 +272,8 @@ fn ui_flows() {
     assert_eq!(after.setlists.iter().find(|s| s.id == set).unwrap().tones, in_set, "and back in its setlist");
     assert_eq!(ui.get_ed_name(), gone.as_str());
 
+    // the setlist step above left the unsaved prompt open; an open dialog silences the shortcuts under test
+    ui.invoke_unsaved_choice(2);
     // ---- chain by keyboard: arrows pick a block, Alt+arrow moves it, Enter bypasses it
     ui.invoke_page_picked(0);
     slint::ComponentHandle::show(&ui).unwrap();
@@ -284,11 +290,24 @@ fn ui_flows() {
             window.dispatch_event(WindowEvent::KeyReleased { text: slint::platform::Key::Alt.into() });
         }
     };
+    let chord = |m: slint::platform::Key, t: &str| {
+        use slint::platform::WindowEvent;
+        window.dispatch_event(WindowEvent::KeyPressed { text: m.into() });
+        window.dispatch_event(WindowEvent::KeyPressed { text: t.into() });
+        window.dispatch_event(WindowEvent::KeyReleased { text: t.into() });
+        window.dispatch_event(WindowEvent::KeyReleased { text: m.into() });
+    };
+    let type_text = |s: &str| {
+        use slint::platform::WindowEvent;
+        for c in s.chars() {
+            window.dispatch_event(WindowEvent::KeyPressed { text: c.to_string().into() });
+            window.dispatch_event(WindowEvent::KeyReleased { text: c.to_string().into() });
+        }
+    };
     ui.invoke_focus_keys();
     key(slint::platform::Key::F1, false);
     assert!(ui.get_show_keys(), "F1 reaches the key scope");
     ui.set_show_keys(false);
-    ui.invoke_focus_keys();
     ui.invoke_pedal_clicked(0);
     let start = ui.get_pedal_selected();
     key(slint::platform::Key::RightArrow, false);
@@ -320,7 +339,6 @@ fn ui_flows() {
 
     // knob by keyboard: 1 picks the first knob of the selected block, Up turns it, Esc lets go
     ui.invoke_pedal_clicked(amp);
-    ui.invoke_focus_keys();
     let norm = |ui: &MainWindow| ui.get_pedals().row_data(amp as usize).unwrap().knobs.row_data(0).unwrap().norm;
     let n0 = norm(&ui);
     key(slint::platform::Key::UpArrow, false);
@@ -334,6 +352,136 @@ fn ui_flows() {
     key(slint::platform::Key::UpArrow, false);
     assert_eq!(norm(&ui), n1, "Esc releases the knob");
     ui.invoke_revert();
+
+    // ---- Option B: shortcuts reach `keys` from everywhere
+    ui.invoke_page_picked(0);
+    chord(slint::platform::Key::Control, "k");
+    assert!(ui.get_show_picker(), "Ctrl/Cmd+K opens the finder");
+    type_text("2");
+    assert!(ui.get_show_picker(), "typing in the finder does not close it");
+    assert_eq!(ui.get_query(), "2", "the digit went into the search field");
+    chord(slint::platform::Key::Control, "2");
+    assert_eq!(ui.get_page(), 0, "no shortcut acts while a dialog is open");
+    key(slint::platform::Key::Escape, false);
+    assert!(!ui.get_show_picker(), "Esc closes the finder");
+    chord(slint::platform::Key::Control, "2");
+    assert!((1..=3).contains(&ui.get_page()), "Ctrl/Cmd+2 works after the finder closed");
+
+    // plain keys do not reach the rig behind a dialog
+    ui.invoke_page_picked(0);
+    ui.invoke_pedal_clicked(1);
+    let space = std::rc::Rc::new(std::cell::Cell::new(0));
+    let sp = space.clone();
+    ui.on_transport(move || sp.set(sp.get() + 1));
+    let sel = ui.get_pedal_selected();
+    ui.set_show_unsaved(true);
+    key(slint::platform::Key::LeftArrow, false);
+    type_text(" ");
+    assert_eq!(ui.get_pedal_selected(), sel, "Left does nothing behind a dialog");
+    assert_eq!(space.get(), 0, "Space does not run the transport behind a dialog");
+    ui.set_show_unsaved(false);
+    type_text(" ");
+    assert_eq!(space.get(), 1, "Space works again once the dialog is closed");
+    ui.set_live_open(true);
+    key(slint::platform::Key::LeftArrow, false);
+    chord(slint::platform::Key::Control, "k");
+    assert_eq!(ui.get_pedal_selected(), sel, "Left does nothing in the Live view");
+    assert!(!ui.get_show_picker(), "Ctrl/Cmd+K does nothing in the Live view");
+    ui.set_live_open(false);
+    chord(slint::platform::Key::Control, "k");
+    assert!(ui.get_show_picker(), "Ctrl/Cmd+K works after Rust closed the Live view");
+    key(slint::platform::Key::Escape, false);
+    assert!(!ui.get_show_picker());
+
+    // the write-confirm and add-to-setlist cards hold no focus, yet no key acts behind them
+    ui.set_confirm_slot(0);
+    key(slint::platform::Key::LeftArrow, false);
+    type_text(" ");
+    chord(slint::platform::Key::Control, "k");
+    assert_eq!(ui.get_pedal_selected(), sel, "Left does nothing behind the write-confirm card");
+    assert_eq!(space.get(), 1, "Space does not run the transport behind the write-confirm card");
+    assert!(!ui.get_show_picker(), "Ctrl/Cmd+K does nothing behind the write-confirm card");
+    ui.set_confirm_slot(-1);
+    ui.set_query("".into());
+    ui.invoke_search("".into());
+    assert!(ui.get_tones().row_count() > 0, "a tone to add");
+    ui.set_add_tone(0);
+    key(slint::platform::Key::LeftArrow, false);
+    type_text(" ");
+    chord(slint::platform::Key::Control, "k");
+    assert_eq!(ui.get_pedal_selected(), sel, "Left does nothing behind the add-to-setlist card");
+    assert_eq!(space.get(), 1, "Space does not run the transport behind the add-to-setlist card");
+    assert!(!ui.get_show_picker(), "Ctrl/Cmd+K does nothing behind the add-to-setlist card");
+    ui.set_add_tone(-1);
+
+    // a dialog that opens as another closes keeps the focus: Esc cancels the unsaved prompt
+    ui.set_query("".into());
+    ui.invoke_search("".into());
+    ui.invoke_page_picked(1);
+    ui.invoke_tone_clicked(0);
+    ui.invoke_pedal_knob_step(amp, 0, 1);
+    assert!(ui.get_ed_dirty());
+    ui.invoke_focus_keys();
+    chord(slint::platform::Key::Control, "k");
+    assert!(ui.get_show_picker());
+    ui.set_show_picker(false);
+    ui.invoke_tone_clicked(1);
+    assert!(ui.get_show_unsaved());
+    key(slint::platform::Key::Escape, false);
+    assert!(!ui.get_show_unsaved(), "Esc cancels the prompt that opened as the finder closed");
+    ui.invoke_revert();
+
+    // a page change from a focused text field takes the field away: the shortcuts keep the keyboard
+    // (the preset name field in the 1600×1000 test window)
+    ui.invoke_page_picked(0);
+    let position = slint::LogicalPosition::new(490.0, 95.0);
+    window.dispatch_event(slint::platform::WindowEvent::PointerPressed { position, button: slint::platform::PointerEventButton::Left });
+    window.dispatch_event(slint::platform::WindowEvent::PointerReleased { position, button: slint::platform::PointerEventButton::Left });
+    chord(slint::platform::Key::Control, "2");
+    assert!((1..=3).contains(&ui.get_page()), "Ctrl/Cmd+2 from the name field changes the page");
+    chord(slint::platform::Key::Control, "k");
+    assert!(ui.get_show_picker(), "Ctrl/Cmd+K works after the page change took the focused field away");
+    key(slint::platform::Key::Escape, false);
+
+    // a field that commits on focus loss commits before a shortcut acts
+    // (the preset name and the setlist title in the 1600×1000 test window)
+    let click = |x: f32, y: f32| {
+        let position = slint::LogicalPosition::new(x, y);
+        window.dispatch_event(slint::platform::WindowEvent::PointerPressed { position, button: slint::platform::PointerEventButton::Left });
+        window.dispatch_event(slint::platform::WindowEvent::PointerReleased { position, button: slint::platform::PointerEventButton::Left });
+    };
+    ui.invoke_revert();
+    ui.invoke_page_picked(0);
+    click(490.0, 95.0);
+    type_text("Q");
+    chord(slint::platform::Key::Control, "2");
+    assert!(ui.get_ed_name().contains('Q'), "the typed name survives Ctrl/Cmd+2: {}", ui.get_ed_name());
+    ui.invoke_revert();
+    ui.invoke_page_picked(0);
+    assert!(!ui.get_ed_dirty());
+    click(490.0, 95.0);
+    type_text("W");
+    chord(slint::platform::Key::Control, "s");
+    let saved = ui.get_ed_name().to_string();
+    assert!(saved.contains('W'), "Ctrl/Cmd+S takes the typed name: {saved}");
+    assert!(!ui.get_ed_dirty(), "and saves it");
+    assert!(Library::open(&root).unwrap().tones.iter().any(|t| t.name == saved), "the typed name is on disk");
+    ui.invoke_page_picked(2);
+    ui.invoke_nav_clicked(set.clone().into());
+    click(360.0, 140.0);
+    type_text("T");
+    chord(slint::platform::Key::Control, "1");
+    assert_eq!(ui.get_page(), 0, "Ctrl/Cmd+1 from the setlist title opens the rig");
+    let title = Library::open(&root).unwrap().setlists.into_iter().find(|s| s.id == set).unwrap().name;
+    assert!(title.contains('T'), "the typed setlist title survives the page change: {title}");
+
+    // a page change that does not go through open-area (sub-nav, looper toggle) also keeps the shortcuts
+    ui.invoke_page_picked(0);
+    click(490.0, 95.0);
+    ui.invoke_page_picked(6);
+    chord(slint::platform::Key::Control, "k");
+    assert!(ui.get_show_picker(), "Ctrl/Cmd+K works after page-picked took the focused field away");
+    ui.set_show_picker(false);
 
     drop(ui);
     let _ = std::fs::remove_dir_all(&root);
