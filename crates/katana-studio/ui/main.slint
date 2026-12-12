@@ -8,6 +8,37 @@ import "fonts/JetBrainsMono-Bold.ttf";
 import { ListView } from "std-widgets.slint";
 import { T } from "theme.slint";
 import { Label, Btn, Led, Toggle, Icon, Icons } from "widgets.slint";
+/// Footer link: icon and label in `base`, `hover` under the pointer.
+component FootLink inherits TouchArea {
+    in property <string> icon;
+    in property <string> label;
+    in property <color> base: T.text-2;
+    in property <color> hover: T.silk;
+    mouse-cursor: pointer;
+    horizontal-stretch: 0;
+    preferred-width: row.preferred-width;
+    max-width: row.preferred-width;
+    row := HorizontalLayout {
+        spacing: 6px;
+        VerticalLayout { alignment: center; Icon { d: icon; size: 16px; tint: root.has-hover ? hover : base; } }
+        Text {
+            text: label;
+            color: root.has-hover ? hover : base;
+            font-size: 13px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+}
+
+/// Hairline between footer links.
+component FootSep inherits VerticalLayout {
+    alignment: center;
+    horizontal-stretch: 0;
+    width: 1px;
+    Rectangle { width: 1px; height: 14px; background: T.line; }
+}
+
 import { PedalView, Pedal, PedalKnob } from "rig.slint";
 import { SignalChain } from "signal-chain.slint";
 import { RigHeader } from "rig-header.slint";
@@ -277,6 +308,7 @@ export component MainWindow inherits Window {
     callback write-setlist();
     callback open-discord();
     callback open-github();
+    callback open-sponsor();
     callback connect();
     callback select-slot(int);
     callback pull-slot(int);
@@ -322,7 +354,7 @@ export component MainWindow inherits Window {
     callback telemetry-picked(bool);
     // update check; `new-version` is empty unless a newer release exists
     in property <bool> update-check;
-    in property <string> app-version: "0.4.1";
+    in property <string> app-version;
     in property <string> new-version;
     callback update-check-toggled(bool);
     callback update-download();
@@ -706,7 +738,7 @@ export component MainWindow inherits Window {
                             focus-keys => { focus-keys(); }
                         }
 
-                        Rectangle { height: 12px; }
+                        Rectangle { height: 22px; }
 
                         SignalChain {
                             pedals: pedals;
@@ -1012,9 +1044,9 @@ export component MainWindow inherits Window {
                     toggled(o) => { page-picked(o ? 6 : 0); }
                     engine-request => { mode-picked(false); }
                 }
-                // ---------- subtle footer: version, update, Discord, GitHub star
+                // ---------- subtle footer: version, update, sponsor, Discord, GitHub star
                 Rectangle {
-                    height: 26px;
+                    height: 38px;
                     Rectangle {
                         y: 0px;
                         height: 1px;
@@ -1025,14 +1057,14 @@ export component MainWindow inherits Window {
                         padding-left: 6px;
                         padding-right: 6px;
                         padding-top: 2px;
-                        spacing: 14px;
+                        spacing: 10px;
                         HorizontalLayout {
                             spacing: 8px;
                             Text {
                                 text: "Haze v" + app-version;
-                                color: T.text-3;
+                                color: T.text-2;
                                 font-family: T.mono;
-                                font-size: 10.5px;
+                                font-size: 12.5px;
                                 vertical-alignment: center;
                             }
                             if new-version != "": TouchArea {
@@ -1048,34 +1080,11 @@ export component MainWindow inherits Window {
                             }
                         }
                         Rectangle { horizontal-stretch: 1; }
-                        dt := TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => { open-discord(); }
-                            HorizontalLayout {
-                                spacing: 5px;
-                                VerticalLayout { alignment: center; Icon { d: Icons.discord; size: 12px; tint: dt.has-hover ? T.text-2 : T.text-3; } }
-                                Text {
-                                    text: "Discord";
-                                    color: dt.has-hover ? T.text-2 : T.text-3;
-                                    font-size: 10.5px;
-                                    vertical-alignment: center;
-                                }
-                            }
-                        }
-                        gt := TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => { open-github(); }
-                            HorizontalLayout {
-                                spacing: 5px;
-                                VerticalLayout { alignment: center; Icon { d: Icons.github; size: 12px; tint: gt.has-hover ? T.text-2 : T.text-3; } }
-                                Text {
-                                    text: "Enjoying Haze? Star on GitHub ★";
-                                    color: gt.has-hover ? T.text-2 : T.text-3;
-                                    font-size: 10.5px;
-                                    vertical-alignment: center;
-                                }
-                            }
-                        }
+                        FootLink { icon: Icons.heart; label: "Sponsor the author"; base: #E8764A; hover: #FF9A6C; clicked => { open-sponsor(); } }
+                        FootSep { }
+                        FootLink { icon: Icons.discord; label: "Discord"; clicked => { open-discord(); } }
+                        FootSep { }
+                        FootLink { icon: Icons.github; label: "Star on GitHub"; clicked => { open-github(); } }
                     }
                 }
                 }

@@ -105,6 +105,8 @@ export component Pick inherits Rectangle {
     /// latch chip inside the option (amp VARIATION rides on the type it modifies)
     in property <bool> chip: false;
     in property <bool> chip-on: false;
+    /// latching switches: the on state is filled hard and the lamp lit, so on/off reads at a glance
+    in property <bool> strong: false;
     callback clicked;
     callback chip-clicked;
     property <length> led-w: led.alpha > 0 ? 16px : 0px;
@@ -117,12 +119,12 @@ export component Pick inherits Rectangle {
     height: T.h-sm;
     border-radius: T.r-sm;
     // active = tinted, not filled: a solid accent fill is kept for the one main action (Connect)
-    background: active ? root.tint.with-alpha(0.16)
+    background: active ? root.tint.with-alpha(root.strong ? 0.34 : 0.16)
         : ta.has-hover && enabled ? T.fill-hover
         : segment ? transparent
         : T.fill;
     border-width: segment ? 0px : 1px;
-    border-color: active ? root.tint.with-alpha(0.55) : T.edge;
+    border-color: active ? root.tint.with-alpha(root.strong ? 0.95 : 0.55) : T.edge;
     if root.led.alpha > 0: Lamp {
         x: 9px;
         y: (parent.height - self.height) / 2;

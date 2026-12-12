@@ -42,26 +42,7 @@ export component RigHeader inherits HorizontalLayout {
     /// give the global shortcuts the keyboard back (after a text field)
     callback focus-keys;
     height: 58px;
-    spacing: 10px;
-    VerticalLayout {
-        alignment: center;
-        HorizontalLayout {
-            spacing: 2px;
-            Btn {
-                ghost: true;
-                icon: Icons.chevron-left;
-                tip: "Previous preset";
-                clicked => { tone-step(-1); }
-            }
-            Btn {
-                ghost: true;
-                icon: Icons.chevron-right;
-                tip: "Next preset";
-                clicked => { tone-step(1); }
-            }
-        }
-    }
-    Rectangle { width: 2px; }
+    spacing: 12px;
     VerticalLayout {
         horizontal-stretch: 1;
         alignment: center;
@@ -131,6 +112,39 @@ export component RigHeader inherits HorizontalLayout {
                     clicked => { toggle-fav(); }
                 }
             }
+            // previous / next preset, next to the name they change
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 0;
+                HorizontalLayout {
+                    spacing: 2px;
+                    Btn {
+                        horizontal-stretch: 0;
+                        ghost: true;
+                        compact: true;
+                        icon: Icons.chevron-left;
+                        tip: "Previous preset";
+                        clicked => { tone-step(-1); }
+                    }
+                    if selected-index >= 0: VerticalLayout {
+                        alignment: center;
+                        Text {
+                            text: (selected-index + 1) + " / " + tone-count;
+                            color: T.text-3;
+                            font-family: T.mono;
+                            font-size: 12px;
+                        }
+                    }
+                    Btn {
+                        horizontal-stretch: 0;
+                        ghost: true;
+                        compact: true;
+                        icon: Icons.chevron-right;
+                        tip: "Next preset";
+                        clicked => { tone-step(1); }
+                    }
+                }
+            }
             // quick preset picker window
             VerticalLayout {
                 alignment: center;
@@ -174,8 +188,7 @@ export component RigHeader inherits HorizontalLayout {
             }
             Text {
                 horizontal-stretch: 1;
-                text: "·   " + ed-fx-on + " of " + ed-fx-all + " effects on" + (ed-tags == "" ? "" : "   ·   #" + ed-tags)
-                    + (selected-index >= 0 ? "   ·   " + (selected-index + 1) + " of " + tone-count + " in " + nav-title : "");
+                text: "·   " + ed-fx-on + " of " + ed-fx-all + " effects on" + (ed-tags == "" ? "" : "   ·   #" + ed-tags);
                 color: T.text-2;
                 font-size: 13px;
                 vertical-alignment: center;
@@ -184,15 +197,18 @@ export component RigHeader inherits HorizontalLayout {
     }
     if ed-dirty: VerticalLayout {
         alignment: center;
+        horizontal-stretch: 0;
         HorizontalLayout {
             spacing: 6px;
             Btn {
+                horizontal-stretch: 0;
                 compact: true;
                 text: "Revert";
                 clicked => { revert(); }
             }
             // the one primary action while there is something to save
             Btn {
+                horizontal-stretch: 0;
                 primary: true;
                 compact: true;
                 text: ab-slot == 1 ? "Save B" : "Save";
@@ -202,9 +218,11 @@ export component RigHeader inherits HorizontalLayout {
     }
     VerticalLayout {
         alignment: center;
+        horizontal-stretch: 0;
         HorizontalLayout {
             spacing: 2px;
             Btn {
+                horizontal-stretch: 0;
                 ghost: true;
                 icon: Icons.undo;
                 enabled: can-undo;
@@ -212,6 +230,7 @@ export component RigHeader inherits HorizontalLayout {
                 clicked => { undo(); }
             }
             Btn {
+                horizontal-stretch: 0;
                 ghost: true;
                 icon: Icons.redo;
                 enabled: can-redo;
@@ -223,7 +242,9 @@ export component RigHeader inherits HorizontalLayout {
     // A/B snapshot compare lives with the preset it compares
     VerticalLayout {
         alignment: center;
+        horizontal-stretch: 0;
         Rectangle {
+            horizontal-stretch: 0;
             height: 32px;
             width: ab.preferred-width + 6px;
             border-radius: T.r;
@@ -250,7 +271,9 @@ export component RigHeader inherits HorizontalLayout {
     }
     if connected && hw-mode: VerticalLayout {
         alignment: center;
+        horizontal-stretch: 0;
         Btn {
+            horizontal-stretch: 0;
             compact: true;
             text: ed-live ? "On amp" : "Send to amp";
             clicked => { audition(); }
@@ -258,7 +281,9 @@ export component RigHeader inherits HorizontalLayout {
     }
     VerticalLayout {
         alignment: center;
+        horizontal-stretch: 0;
         more-btn := Btn {
+            horizontal-stretch: 0;
             ghost: true;
             icon: Icons.more;
             filled: true;
