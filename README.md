@@ -259,13 +259,14 @@ for NAM captures.
 
 **NAM amp captures.** The PC engine plays [Neural Amp Modeler](https://www.neuralampmodeler.com)
 captures (`.nam`) in place of its modelled amp, with its own inference code in Rust: WaveNet
-(the classic "A1" sizes standard / lite / feather / nano) and LSTM. GAIN drives the capture ±12 dB,
+(the classic "A1" sizes standard / lite / feather / nano), LSTM and the newer "A2" files
+(a SlimmableContainer, played by its largest submodel). GAIN drives the capture ±12 dB,
 VOLUME sets its level, and a capture is levelled on load to the modelled amp so switching is not a
 jump in volume. Captures with the cabinet in them (TONE3000 gear *amp + cab*) skip the cab stage.
 Get them from TONE3000 in the window's Amps tab (`format=nam`, amps and amp + cab only), or copy
-`.nam` files into `nam/` in the library. TONE3000's newer "A2" architecture has no published spec,
-so Haze asks TONE3000 for A1 models only; a tone without them says so. Measured on a Ryzen 7 5700X
-(`haze nam-bench`, whole chain at 48 kHz in 64-frame callbacks, best of three):
+`.nam` files into `nam/` in the library. The picker asks TONE3000 for A2 models (the API takes one
+architecture per request, A2 is its default), so tones that have only A1 models do not appear in it. Measured on a Ryzen 7 5700X (`haze
+nam-bench`, whole chain at 48 kHz in 64-frame callbacks, best of three):
 
 | AMP stage | Multiply-adds per sample | Per callback (1.333 ms) | One core |
 |---|---|---|---|

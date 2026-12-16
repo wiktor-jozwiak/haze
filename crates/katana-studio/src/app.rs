@@ -3081,7 +3081,7 @@ impl App {
         let ui = self.ui();
         ui.set_ir_lib_summary(s(format!("{n_packs} packs · {n_files} files")));
         ui.set_ir_lib_empty(s(if ext == "nam" {
-            "No amp captures yet. Get one from TONE3000 (button above), or copy .nam files (NAM WaveNet A1 or LSTM) into the folder below."
+            "No amp captures yet. Get one from TONE3000 (button above), or copy .nam files (NAM A2, A1 WaveNet or LSTM) into the folder below."
         } else {
             "No IRs yet. Get a pack from TONE3000 (button above), or paste a folder of .wav IRs into the IR field of the Practice page."
         }));
