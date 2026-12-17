@@ -923,7 +923,7 @@ impl App {
         match op {
             UndoOp::Update => {
                 self.clear_toast();
-                self.open_release_page();
+                self.install_update();
             }
             UndoOp::Trash(t) => {
                 let id = t.tone.id.clone();
@@ -2862,11 +2862,47 @@ impl App {
         }
     }
 
+    fn install_update(&mut self) {
+        let ui = self.ui();
+        let version = ui.get_new_version().to_string();
+        if version.is_empty() || ui.get_update_busy() || ui.get_update_installed() {
+            return;
+        }
+
+        ui.set_update_busy(true);
+        ui.set_update_status(s("Downloading and installing…"));
+        std::thread::spawn(move || {
+            let result = crate::update::install(&version).map_err(|error| error.to_string());
+            let _ = slint::invoke_from_event_loop(move || {
+                with_app(|a| {
+                    let ui = a.ui();
+                    ui.set_update_busy(false);
+                    match result {
+                        Ok(()) => {
+                            ui.set_update_installed(true);
+                            ui.set_update_status(s("Reopen Haze to finish the update."));
+                            a.toast(
+                                format!("Haze {version} installed. Reopen Haze to use it."),
+                                false,
+                            );
+                        }
+                        Err(error) => {
+                            ui.set_update_status(s(
+                                "Installation failed. Try again or open the release page.",
+                            ));
+                            a.toast(format!("Update: {error}"), true);
+                        }
+                    }
+                });
+            });
+        });
+    }
+
     fn on_new_version(&mut self, v: String) {
         let ui = self.ui();
         ui.set_new_version(s(v.clone()));
         self.toast_undo(format!("Haze {v} is out"), UndoOp::Update);
-        ui.set_toast_action(s("Get"));
+        ui.set_toast_action(s("Install"));
     }
 
     fn set_telemetry(&mut self, on: bool) {
@@ -5445,7 +5481,8 @@ fn bind(ui: &MainWindow) {
             a.ui().set_update_check(on);
         })
     });
-    ui.on_update_download(|| with_app(|a| a.open_release_page()));
+    ui.on_update_install(|| with_app(|a| a.install_update()));
+    ui.on_update_release_page(|| with_app(|a| a.open_release_page()));
     ui.on_telemetry_picked(|on| with_app(|a| a.set_telemetry(on)));
     ui.on_t3k_key_request(|| with_app(|a| a.t3k_key_request()));
     ui.on_t3k_key_saved(|k| with_app(|a| a.t3k_key_saved(&k)));

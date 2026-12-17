@@ -10,7 +10,7 @@ name = "haze"
 path = "src/main.rs"
 
 [dependencies]
-haze-dsp = { version = "0.6.0", path = "../haze-dsp" }
+haze-dsp = { version = "0.6.1", path = "../haze-dsp" }
 katana-core = { path = "../katana-core" }
 katana-midi = { path = "../katana-midi" }
 # already in the tree via slint; golden PNGs of `haze snapshot-check`
@@ -18,6 +18,7 @@ png = "0.18"
 # TONE3000 IR picker: HTTPS (rustls, no OpenSSL), PKCE S256; only on a click, no background traffic
 ureq = { version = "2.12", default-features = false, features = ["tls"] }
 sha2 = "0.10"
+tempfile = "3"
 base64 = "0.22"
 getrandom = "0.2"
 serde_json.workspace = true

@@ -1614,7 +1614,7 @@ dependencies = [
 
 [[package]]
 name = "haze-dsp"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "cpal",
  "hound",
@@ -2346,14 +2346,14 @@ dependencies = [
 
 [[package]]
 name = "katana-art"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "png 0.17.16",
 ]
 
 [[package]]
 name = "katana-core"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -2361,7 +2361,7 @@ dependencies = [
 
 [[package]]
 name = "katana-midi"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "katana-core",
  "libc",
@@ -2371,7 +2371,7 @@ dependencies = [
 
 [[package]]
 name = "katana-studio"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "base64 0.22.1",
  "getrandom 0.2.17",
@@ -2384,6 +2384,7 @@ dependencies = [
  "sha2",
  "slint",
  "slint-build",
+ "tempfile",
  "ureq",
  "windows-sys 0.61.2",
  "winresource",

@@ -133,7 +133,11 @@ export component SettingsDialog inherits Modal {
     in property <bool> update-check;
     in property <string> new-version;
     callback update-check-toggled(bool);
-    callback update-download;
+    in property <bool> update-busy;
+    in property <bool> update-installed;
+    in property <string> update-status;
+    callback update-install;
+    callback update-release-page;
     callback skin-picked(int);
     callback effect-names-picked(bool);
     callback hints-toggled(bool);
@@ -275,10 +279,19 @@ export component SettingsDialog inherits Modal {
                         }
                     }
                     if root.section == 2 && new-version != "": PreferenceRow {
-                        label: "New version";
+                        label: "Haze " + new-version;
+                        detail: update-status;
                         Pick {
-                            text: "Download " + new-version;
-                            clicked => { update-download(); }
+                            enabled: !update-busy && !update-installed;
+                            text: update-installed ? "Installed" : update-busy ? "Installing…" : "Install update";
+                            clicked => { update-install(); }
+                        }
+                    }
+                    if root.section == 2 && new-version != "" && !update-installed: PreferenceRow {
+                        label: "Manual download";
+                        Pick {
+                            text: "Release page";
+                            clicked => { update-release-page(); }
                         }
                     }
                     if root.section == 2 && has-telemetry: PreferenceRow {

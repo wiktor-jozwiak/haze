@@ -355,7 +355,11 @@ export component MainWindow inherits Window {
     in property <string> app-version;
     in property <string> new-version;
     callback update-check-toggled(bool);
-    callback update-download();
+    in property <bool> update-busy;
+    in property <bool> update-installed;
+    in property <string> update-status;
+    callback update-install();
+    callback update-release-page();
     in-out property <bool> show-t3k;
     // TONE3000 publishable key, typed once (stored in <library>/tone3000.conf)
     in-out property <bool> show-t3k-key;
@@ -1038,10 +1042,13 @@ export component MainWindow inherits Window {
                                 vertical-alignment: center;
                             }
                             if new-version != "": TouchArea {
+                                enabled: !root.update-busy && !root.update-installed;
                                 mouse-cursor: pointer;
-                                clicked => { update-download(); }
+                                clicked => { update-install(); }
                                 Text {
-                                    text: "·  Update " + new-version + " available";
+                                    text: update-installed ? "·  Reopen Haze to update"
+                                        : update-busy ? "·  Installing update…"
+                                        : "·  Install " + new-version;
                                     color: T.accent;
                                     font-family: T.mono;
                                     font-size: 10.5px;
@@ -1190,7 +1197,11 @@ export component MainWindow inherits Window {
             update-check: update-check;
             new-version: new-version;
             update-check-toggled(v) => { update-check-toggled(v); }
-            update-download => { show-settings = false; update-download(); }
+            update-busy: update-busy;
+            update-installed: update-installed;
+            update-status: update-status;
+            update-install => { update-install(); }
+            update-release-page => { update-release-page(); }
             telemetry-picked(v) => { telemetry-picked(v); }
             audio-input: audio-input;
             audio-device: audio-device;

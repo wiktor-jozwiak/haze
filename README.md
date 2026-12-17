@@ -17,7 +17,7 @@
 
 <img src="docs/img/rig.webp" alt="The Rig page: the signal chain as pedals, the amp block open with its knobs" width="100%">
 
-**[Download v0.6.0](https://github.com/wiktor-jozwiak/haze/releases/tag/v0.6.0)** ·
+**[Download v0.6.1](https://github.com/wiktor-jozwiak/haze/releases/tag/v0.6.1)** ·
 **[What’s new](#whats-new-in-v060)**
 
 **[Tour](#tour) · [What you get](#what-you-get) · [Why it is light](#why-it-is-light) ·
