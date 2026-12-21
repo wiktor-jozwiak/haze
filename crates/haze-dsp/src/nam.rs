@@ -1128,6 +1128,11 @@ impl NamAmp {
         }
     }
 
+    /// Delay the resampler adds, in engine samples (0 at the capture's own rate).
+    pub fn latency(&self) -> f32 {
+        self.rate.as_ref().map_or(0.0, |r| r.delay as f32)
+    }
+
     pub fn full_rig(&self) -> bool {
         self.model.full_rig
     }

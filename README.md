@@ -122,6 +122,28 @@ turns pages with arrow keys or PgUp / PgDn (what most foot controllers send).
 effects, plus a few models and FX blocks the amp itself does not have. Play through an interface, or
 press Space to run a DI file through it at 2 in the morning without waking anyone.
 
+**Studio rack.** In PC mode, open a preset and choose **Play → PC FX → Studio rack**.
+Add up to four inserts, each in front of the amp (**Pre amp**, mono) or after the patch
+(**Post amp**, stereo). Drive and Compressor start in front. Choose Delay, Drive, Compressor,
+EQ, Modulation or Reverb. Drag the numbered handle to move a block, use the arrows beside
+its name to switch models, or duplicate a row and adjust each copy independently.
+Undo and redo in the rack affect the rack. **Save preset** writes the rack and patch together.
+Both A/B patches use the same rack. These effects stay on the PC when you send the patch to an
+amp or export a TSL file. Changing the order or model crossfades to a fresh rack over 10 ms,
+so existing repeats and reverb tails fade out.
+
+**Dual amp** splits the signal after the Pre amp effects into a second amp (modelled, NAM
+capture or clean DI) with its own cabinet and drive, then mixes both in stereo: level, pan,
+mute, solo, polarity and delay. The preset's post-amp compressor, EQ, modulation and effect
+units stay on amp A; its delays and reverb follow the mixer and process both amps.
+
+**Cab mix** adds a second cabinet IR to the loaded one, with level, polarity, delay, low and
+high cut and solo. The mix is mono and is saved with the preset.
+
+**Pin current** keeps the loaded NAM capture or cabinet IR with the preset; unpinned presets
+follow your global choice. If a pinned file is gone, the built-in model plays and the name
+stays until you **Locate** the file or **Unpin** it.
+
 **Practice room.** Drums, Looper, Trainer, Mixer and Sound each have a tab.
 
 - drums: 15 grooves (rock, funk, shuffle, metal, disco, punk, blues 12/8, reggae, hip-hop, bossa,
@@ -299,6 +321,10 @@ number without one.
 Questions, bug reports, captures from amps the developer does not own, tones to share: join the
 [Haze Discord](https://discord.gg/xSnKEjVyCu). Bugs and feature requests still belong in
 [issues](https://github.com/wiktor-jozwiak/haze/issues), so they do not get lost.
+
+## Tone CLI for AI agents
+
+Use `haze tone --help` to discover presets, build MkII or Gen 3 patches, preview settings as JSON, and save tones to the Haze library or export to BOSS Tone Studio. See the [tone creation guide](docs/agent-tones.md) for recipes and parameter discovery.
 
 ## Develop
 

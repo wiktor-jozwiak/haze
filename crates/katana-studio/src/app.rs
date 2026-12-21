@@ -1,10 +1,12 @@
 //! Application state and UI binding. Runs on the UI thread only.
 
+#[path = "rack_ui.rs"]
+mod rack_ui;
 use crate::history::History;
 use crate::panel::{group_of, NodeDef, Panel, STATUS};
 use crate::{
-    BlockChip, Essential, MainWindow, NavItem, Opt, ParamRow, Pedal, PedalKnob, Slot, TemplateRow,
-    ToneRow, T,
+    BlockChip, Essential, MainWindow, NavItem, Opt, ParamRow, Pedal, PedalFinish, PedalKnob, Slot,
+    TemplateRow, ToneRow, T,
 };
 use katana_core::chain::{self, Node, Routing, PATTERN_NAMES};
 use katana_core::map::{amp_name, ParamRef, AMP_PANEL};
@@ -13,6 +15,10 @@ use katana_core::sysex::SLOT_LABELS;
 use katana_core::Model as AmpModel;
 use katana_core::{Library, SetlistKind};
 use katana_midi::{Cmd, Device, Event};
+use slint::platform::WindowEvent;
+use slint::winit_030::{
+    winit::event::WindowEvent as NativeWindowEvent, EventResult, WinitWindowAccessor,
+};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -70,6 +76,7 @@ struct UiCfg {
     skin: i32,
     /// container pedals named by effect (true) or by slot
     effect_names: bool,
+    gear_pedals: bool,
     /// help line over the signal chain
     hints: bool,
 }
@@ -81,6 +88,7 @@ impl Default for UiCfg {
             sort: 0,
             skin: 0,
             effect_names: true,
+            gear_pedals: false,
             hints: true,
         }
     }
@@ -106,6 +114,7 @@ fn load_ui_cfg(root: &std::path::Path) -> UiCfg {
             Some(("skin", v)) => {
                 c.skin = v.parse().ok().filter(|x| (0..2).contains(x)).unwrap_or(0)
             }
+            Some(("pedals", v)) => c.gear_pedals = v == "gear",
             Some(("names", v)) => c.effect_names = v != "slot",
             Some(("hints", v)) => c.hints = v != "0",
             _ => {}
@@ -116,12 +125,13 @@ fn load_ui_cfg(root: &std::path::Path) -> UiCfg {
 
 fn save_ui_cfg(root: &std::path::Path, c: &UiCfg) {
     let txt = format!(
-        "scale={}\nsort={}\nskin={}\nnames={}\nhints={}\n",
+        "scale={}\nsort={}\nskin={}\nnames={}\nhints={}\npedals={}\n",
         c.scale,
         c.sort,
         c.skin,
         if c.effect_names { "effect" } else { "slot" },
-        c.hints as i32
+        c.hints as i32,
+        if c.gear_pedals { "gear" } else { "standard" }
     );
     let _ = std::fs::write(root.join("ui.conf"), txt);
 }
@@ -492,6 +502,7 @@ pub struct App {
     saved: Patch,
     /// undo/redo of `edit`; reset when another tone (or the other A/B snapshot) comes up
     hist: History<Patch>,
+    rack: rack_ui::Editor,
     /// undo/redo of the A/B snapshot that is not on screen (swapped in with it)
     hist_other: History<Patch>,
     /// a navigation or window close held back until the user decides about unsaved edits
@@ -532,6 +543,7 @@ pub struct App {
     /// Settings > Appearance (`ui.conf`)
     skin: i32,
     effect_names: bool,
+    gear_pedals: bool,
     hints: bool,
     os_scale: f32,
     /// A/B compare: the snapshot not on screen, and which slot is on screen (0 = A, 1 = B)
@@ -567,6 +579,26 @@ pub struct App {
     loop_export_wait: bool,
     /// a user cabinet .wav sits in IR slot 3 and overrides the voicing's cab
     user_ir: bool,
+    /// NAM and IR files in the engine now (what "Pin" records), and whether the open preset
+    /// asked for them; `nam_gen` drops a capture that finishes loading too late
+    pub(crate) current_asset: [Option<std::path::PathBuf>; 2],
+    pub(crate) from_pin: [bool; 2],
+    pub(crate) nam_gen: u64,
+    /// samples of the user IR and of the preset's second one (levelled, engine rate),
+    /// whether the engine holds their mix, and which one is soloed (0 = both)
+    pub(crate) cab_a: Option<(String, Vec<f32>)>,
+    pub(crate) cab_b: Option<(std::path::PathBuf, Vec<f32>)>,
+    pub(crate) cab_blended: bool,
+    pub(crate) cab_solo: u8,
+    /// second amp: listening state, load generation, and whether the engine holds a branch
+    pub(crate) dual_mute: [bool; 2],
+    pub(crate) dual_solo: u8,
+    pub(crate) dual_gen: u64,
+    pub(crate) dual_live: bool,
+    /// second-amp commands and the cabinet IR still waiting for room in the engine's queue
+    pub(crate) dual_next: Option<Option<Box<haze_dsp::dual::Branch>>>,
+    pub(crate) dual_edit: bool,
+    pub(crate) cab_retry: bool,
     taps: Vec<std::time::Instant>,
     // ---- IR library window: packs as listed when it opened (rows point into this)
     ir_packs: Vec<crate::irlib::Pack>,
@@ -732,6 +764,7 @@ impl App {
             edit: Patch::default(),
             saved: Patch::default(),
             hist: History::new(Patch::default()),
+            rack: rack_ui::Editor::open(None),
             hist_other: History::new(Patch::default()),
             pending_nav: None,
             undo_op: None,
@@ -757,6 +790,7 @@ impl App {
             ui_scale: 100,
             skin: 0,
             effect_names: true,
+            gear_pedals: false,
             hints: true,
             os_scale: 1.0,
             ab_other: None,
@@ -782,6 +816,20 @@ impl App {
             track_mem: [false; 2],
             loop_export_wait: false,
             user_ir: false,
+            current_asset: Default::default(),
+            from_pin: [false; 2],
+            nam_gen: 0,
+            cab_a: None,
+            cab_b: None,
+            cab_blended: false,
+            cab_solo: 0,
+            dual_mute: [false; 2],
+            dual_solo: 0,
+            dual_gen: 0,
+            dual_live: false,
+            dual_next: None,
+            dual_edit: false,
+            cab_retry: false,
             taps: Vec::new(),
             ir_packs: Vec::new(),
             ir_rows: Rc::new(VecModel::default()),
@@ -805,11 +853,29 @@ impl App {
         }
         (a.ui_scale, a.sort, a.skin, a.effect_names, a.hints) =
             (cfg.scale, cfg.sort, cfg.skin, cfg.effect_names, cfg.hints);
+        a.gear_pedals = cfg.gear_pedals;
+        ui.set_gear_pedals(a.gear_pedals);
         ui.set_ui_scale(a.ui_scale);
         ui.set_sort(a.sort);
         ui.global::<T>().set_skin(a.skin);
         ui.global::<T>().set_effect_names(a.effect_names);
         ui.global::<T>().set_hints(a.hints);
+        // Slint processes the native DPI event first. Reapply the user zoom on the
+        // next event-loop turn after the backend has updated the native window.
+        ui.window().on_winit_window_event(|_, event| {
+            if let NativeWindowEvent::ScaleFactorChanged { scale_factor, .. } = event {
+                if std::env::var_os("SLINT_SCALE_FACTOR").is_none() {
+                    let scale = *scale_factor as f32;
+                    Timer::single_shot(Duration::ZERO, move || {
+                        with_app(|a| {
+                            a.os_scale = scale;
+                            a.apply_scale();
+                        });
+                    });
+                }
+            }
+            EventResult::Propagate
+        });
         // the native window exists once the loop runs: read the system scale, then apply ours
         Timer::single_shot(Duration::ZERO, || {
             with_app(|a| {
@@ -1217,10 +1283,19 @@ impl App {
     }
 
     fn apply_scale(&self) {
-        let f = self.os_scale * self.ui_scale as f32 / 100.0;
-        self.ui()
-            .window()
-            .dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged { scale_factor: f });
+        let ui = self.ui();
+        let window = ui.window();
+        let physical_size = window.size();
+        let scale_factor = self.os_scale * self.ui_scale as f32 / 100.0;
+        window.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor });
+        // A scale event changes pixel density only. Reflow the layout and keep
+        // the renderer and pointer coordinates aligned with the actual surface.
+        if physical_size.width > 0 && physical_size.height > 0 {
+            window.dispatch_event(WindowEvent::Resized {
+                size: physical_size.to_logical(scale_factor),
+            });
+        }
+        window.request_redraw();
     }
 
     fn sync_selected_index(&self) {
@@ -1333,6 +1408,8 @@ impl App {
         self.recent.truncate(8);
         self.edit = t.patch.clone();
         self.saved = t.patch.clone();
+        let studio = t.studio.clone();
+        self.open_rack(studio.as_ref());
         self.hist.reset(self.edit.clone());
         self.hist_other.reset(self.edit.clone());
         self.refresh_history();
@@ -1349,7 +1426,9 @@ impl App {
     /// Edits on screen (or in the A/B snapshot that is not) that are not in the library yet.
     fn has_unsaved(&self) -> bool {
         self.sel.is_some()
-            && (self.edit != self.saved || self.ab_other.as_ref().is_some_and(|o| *o != self.saved))
+            && (self.edit != self.saved
+                || self.rack.dirty()
+                || self.ab_other.as_ref().is_some_and(|o| *o != self.saved))
     }
 
     /// The one way the UI opens another preset: asks first when that would throw edits away.
@@ -1366,6 +1445,7 @@ impl App {
                 let was_open = self.sel.as_deref() == Some(id);
                 if was_open {
                     self.sel = None;
+                    self.open_rack(None);
                 }
                 self.refresh_nav();
                 self.refresh_list();
@@ -1436,12 +1516,16 @@ impl App {
     fn save_current(&mut self) {
         let Some(id) = self.sel.clone() else { return };
         let p = self.edit.clone();
+        let studio = self.rack.document();
         match self.lib.update_tone(&id, |t| {
+            t.studio = studio;
             t.name = p.name();
             t.patch = p.clone();
         }) {
             Ok(()) => {
                 self.saved = self.edit.clone();
+                self.rack.mark_saved();
+                self.hist.end_gesture();
                 self.refresh_editor();
                 self.refresh_row(&id);
                 self.toast(
@@ -1488,7 +1572,7 @@ impl App {
         )));
         ui.set_ed_fav(t.favorite);
         ui.set_ed_tags(s(t.tags.join(", ")));
-        ui.set_ed_dirty(self.edit != self.saved);
+        ui.set_ed_dirty(self.edit != self.saved || self.rack.dirty());
         ui.set_ed_live(self.live.as_deref() == Some(id.as_str()) && self.connected);
         ui.set_ed_amp_name(s(nice(&sm.amp)));
         match e.amp_family() {
@@ -1527,6 +1611,7 @@ impl App {
 
     /// Store a chain order in the edited patch (streamed live).
     fn set_routing(&mut self, r: Routing) {
+        self.hist.end_gesture();
         match self.panel.routing_block {
             Some(rb) => self.set_raw(rb, 0, &r.to_bytes()),
             None => {
@@ -1563,6 +1648,9 @@ impl App {
                 );
             }
         }
+        self.refresh_rig();
+        self.after_edit();
+        self.hist.end_gesture();
     }
 
     /// Patch_2 byte (variant assignments / selected colour). MkII only.
@@ -1578,13 +1666,35 @@ impl App {
             sort: self.sort,
             skin: self.skin,
             effect_names: self.effect_names,
+            gear_pedals: self.gear_pedals,
             hints: self.hints,
         };
         save_ui_cfg(self.lib.root(), &c);
     }
 
+    fn pedal_finish(&self, d: &NodeDef) -> PedalFinish {
+        if !self.gear_pedals {
+            return PedalFinish::Standard;
+        }
+        match (d.node, self.type_name(d).as_str()) {
+            (Node::Booster, "T-SCREAM") => PedalFinish::Screamer,
+            (Node::Booster, "MUFF FUZZ") => PedalFinish::Fuzz,
+            (Node::Mod | Node::Fx, "CHORUS") => PedalFinish::Chorus,
+            (Node::Delay | Node::Delay2, "TAPE ECHO") => PedalFinish::TapeEcho,
+            _ => PedalFinish::Standard,
+        }
+    }
+
     /// Enclosure colour of a block in the current look.
-    fn block_hue(&self, d: &NodeDef) -> slint::Color {
+    fn block_hue(&self, d: &NodeDef, finish: PedalFinish) -> slint::Color {
+        let rgb = slint::Color::from_rgb_u8;
+        match finish {
+            PedalFinish::Screamer => return rgb(0x75, 0xb4, 0x52),
+            PedalFinish::Fuzz => return rgb(0x50, 0x4c, 0x49),
+            PedalFinish::Chorus => return rgb(0x7d, 0xba, 0xd9),
+            PedalFinish::TapeEcho => return rgb(0xee, 0xd5, 0x9d),
+            PedalFinish::Standard => {}
+        }
         if self.skin == 1 && d.node != Node::Amp {
             katana_hue(self.variant_sel(d))
         } else {
@@ -1640,6 +1750,8 @@ impl App {
                 }
             })
             .collect();
+        let finish = self.pedal_finish(d);
+        let hue = self.block_hue(d, finish);
         let p = Pedal {
             title: s(nice(d.title)),
             // blocks without a type (gate) show no subtype instead of repeating their name
@@ -1651,9 +1763,10 @@ impl App {
             on: self.node_on(d),
             has_sw: d.sw.is_some(),
             led: self.variant_sel(d).map_or(1, |c| c as i32 + 1),
-            hue: self.block_hue(d),
+            finish,
+            hue,
             // silkscreen colour: dark on bright enclosures, cream on dark ones
-            ink: ink_for(self.block_hue(d)),
+            ink: ink_for(hue),
             movable: chain::movable(n),
             is_amp: n == Node::Amp,
             type_first: matches!(n, Node::Booster | Node::Mod | Node::Fx | Node::PedalFx),
@@ -1678,6 +1791,7 @@ impl App {
         let pat = nice(PATTERN_NAMES[rt.pattern as usize]);
         // readable order name; the Katana's pattern number ("Chain 2-2") is jargon, so it only
         // shows when the order matches none of the named presets
+        ui.set_eq_post(rt.eq_post);
         ui.set_ed_chain_name(s(match cur {
             Some(i) => chain::CHAIN_PRESETS[i].name.to_string(),
             None => pat,
@@ -1877,7 +1991,7 @@ impl App {
         let hue = if n == Node::Amp {
             slint::Color::from_rgb_u8(0xa8, 0x9e, 0x88)
         } else {
-            self.block_hue(d)
+            self.block_hue(d, self.pedal_finish(d))
         };
         ui.set_insp_hue(hue);
         ui.set_insp_ink(ink_for(hue));
@@ -2308,8 +2422,6 @@ impl App {
             return;
         }
         self.set_routing(p.routing);
-        self.refresh_rig();
-        self.after_edit();
         self.toast(format!("Chain: {}", p.name), false);
     }
 
@@ -2318,8 +2430,6 @@ impl App {
         match rt.moved(from, gap) {
             Some(r2) if r2 != rt => {
                 self.set_routing(r2);
-                self.refresh_rig();
-                self.after_edit();
                 self.toast(
                     format!("Chain: {}", PATTERN_NAMES[r2.pattern as usize]),
                     false,
@@ -2410,6 +2520,7 @@ impl App {
                 t.set_reference(self.tu.reference as f32);
                 self.tuner = Some(t);
                 self.engine = Some(e);
+                self.send_rack();
                 // a fresh chain: looper memory and the user IR went with the old one
                 self.loop_frames = 0;
                 self.track_mem = [false; 2];
@@ -2418,6 +2529,17 @@ impl App {
                 ui.set_loop_track(0);
                 self.user_ir = false;
                 self.nam_on = false;
+                self.current_asset = Default::default();
+                self.from_pin = [false; 2];
+                self.nam_gen += 1;
+                self.cab_a = None;
+                self.cab_b = None;
+                self.cab_blended = false;
+                self.dual_live = false;
+                self.dual_next = None;
+                self.dual_edit = false;
+                self.cab_retry = false;
+                self.dual_gen += 1;
                 self.sync_dsp();
                 ui.set_ir_name(s("built-in (per amp)"));
                 ui.set_di_name(s("built-in riff"));
@@ -2432,8 +2554,9 @@ impl App {
                 // and the NAM capture that was playing (built on a worker thread)
                 let amp = crate::irlib::nam_dir(self.lib.root()).join(&self.pr.nam);
                 if !self.pr.nam.is_empty() && amp.is_file() {
-                    self.load_nam(&amp);
+                    self.load_nam(&amp, true);
                 }
+                self.apply_assets();
                 self.meter_timer
                     .start(TimerMode::Repeated, Duration::from_millis(33), || {
                         with_app(|a| a.meter_frame())
@@ -2458,6 +2581,13 @@ impl App {
 
     /// 30 Hz while the engine runs: meters, clip LEDs, tuner. Nothing runs in HARDWARE mode.
     fn meter_frame(&mut self) {
+        if self.rack.retry {
+            self.send_rack();
+        }
+        self.flush_dual();
+        if self.cab_retry {
+            self.send_cab();
+        }
         let Some(e) = self.engine.as_mut() else {
             return;
         };
@@ -2499,6 +2629,10 @@ impl App {
             haze_dsp::Meters::take_peak(&m.in_peak),
             haze_dsp::Meters::take_peak(&m.out_peak),
         );
+        if self.dual_live {
+            ui.set_a_level(haze_dsp::Meters::take_peak(&m.a_peak));
+            ui.set_b_level(haze_dsp::Meters::take_peak(&m.b_peak));
+        }
         audio_debug(&m, &self.dsp, ip, op);
         ui.set_in_level(fall(ui.get_in_level(), ip));
         ui.set_out_level(fall(ui.get_out_level(), op));
@@ -2982,7 +3116,7 @@ impl App {
                 let _ = slint::invoke_from_event_loop(move || {
                     with_app(|a| match r {
                         Ok(p) if kind == crate::t3k::Kind::Nam => {
-                            a.load_nam(&p.files[0]);
+                            a.load_nam(&p.files[0], true);
                             if a.ui().get_show_ir_lib() {
                                 a.ir_lib_refresh();
                             }
@@ -3158,7 +3292,7 @@ impl App {
         };
         if f.extension().is_some_and(|e| e == "nam") {
             // built on a worker thread; the marks follow when it is in
-            return self.load_nam(&f);
+            return self.load_nam(&f, true);
         }
         self.load_wav(&f.to_string_lossy(), true);
         self.ir_lib_marks();
@@ -3218,11 +3352,13 @@ impl App {
 
     /// Parse, prewarm and level a capture on a worker thread (a standard WaveNet takes a few
     /// hundred ms), then hand it to the engine; the audio thread only swaps a pointer.
-    fn load_nam(&mut self, path: &std::path::Path) {
+    pub(crate) fn load_nam(&mut self, path: &std::path::Path, remember: bool) {
         let Some(e) = self.engine.as_ref() else {
             return self.toast("Switch to the PC engine first", true);
         };
         let fs = e.fs();
+        self.nam_gen += 1;
+        let gen = self.nam_gen;
         let path = path.to_path_buf();
         let credit = crate::t3k::credit(&path);
         let label = match &credit {
@@ -3237,6 +3373,7 @@ impl App {
                 let r = haze_dsp::nam::NamAmp::load_with(&path, fs, rig);
                 let _ = slint::invoke_from_event_loop(move || {
                     with_app(|a| match r {
+                        _ if a.nam_gen != gen => {}
                         Ok(amp) => {
                             let Some(e) = a.engine.as_mut().filter(|e| e.fs() == fs) else {
                                 return;
@@ -3264,11 +3401,13 @@ impl App {
                             } else {
                                 String::new()
                             };
-                            if a.pr.nam != keep {
+                            if remember && a.pr.nam != keep {
                                 a.pr.nam = keep;
                                 a.save_practice_soon();
                             }
+                            a.current_asset[0] = Some(path.clone());
                             a.set_nam(true);
+                            a.refresh_assets();
                             a.toast(format!("Amp: {label} ({info})"), false);
                             a.ir_lib_marks();
                         }
@@ -3281,9 +3420,15 @@ impl App {
     /// AMP stage: the loaded capture or the modelled amp.
     fn set_nam(&mut self, on: bool) {
         self.nam_on = on;
-        if !on && !self.pr.nam.is_empty() {
-            self.pr.nam.clear();
-            self.save_practice_soon();
+        if !on {
+            // the user's own pick beats a capture still loading
+            self.nam_gen += 1;
+            self.current_asset[0] = None;
+            if !self.pr.nam.is_empty() {
+                self.pr.nam.clear();
+                self.save_practice_soon();
+            }
+            self.refresh_assets();
         }
         self.sync_dsp();
         if !on {
@@ -3328,6 +3473,11 @@ impl App {
     }
 
     fn load_wav(&mut self, path: &str, ir: bool) {
+        self.load_file(path, ir, true);
+    }
+
+    /// `remember`: keep an IR as the global choice (not for one a preset pins).
+    pub(crate) fn load_file(&mut self, path: &str, ir: bool, remember: bool) {
         let path = path.trim().trim_matches(|c| c == '\'' || c == '"');
         let path = std::path::Path::new(path);
         let Some(e) = self.engine.as_mut() else {
@@ -3340,12 +3490,18 @@ impl App {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
         let res = if ir {
-            haze_dsp::conv::load_wav(path, fs, Some(8192)).map(|mut x| {
-                // downloaded IRs come at any level: match the built-in cabs
-                haze_dsp::conv::level_by_band(&mut x, fs);
-                let spec = haze_dsp::conv::IrSpectrum::new(&x, name.clone());
-                e.send(haze_dsp::Cmd::SetIr(3, Box::new(spec)))
-            })
+            haze_dsp::conv::load_wav(path, fs, Some(8192))
+                .map(|mut x| {
+                    // downloaded IRs come at any level: match the built-in cabs
+                    haze_dsp::conv::level_by_band(&mut x, fs);
+                    x
+                })
+                .map(|x| {
+                    self.cab_a = Some((name.clone(), x));
+                    // a full queue is retried from the meter timer
+                    self.send_cab();
+                    true
+                })
         } else {
             haze_dsp::conv::load_wav(path, fs, Some(fs as usize * 300))
                 .map(|x| e.send(haze_dsp::Cmd::SetDi(Box::new(x))))
@@ -3364,7 +3520,9 @@ impl App {
                 // remembered only when it lives in the library (a pasted path may go away)
                 let in_lib = path.parent() == Some(crate::irlib::dir(self.lib.root()).as_path());
                 let keep = if in_lib { name } else { String::new() };
-                if self.pr.ir != keep {
+                self.current_asset[1] = Some(path.to_path_buf());
+                self.refresh_assets();
+                if remember && self.pr.ir != keep {
                     self.pr.ir = keep;
                     self.save_practice_soon();
                 }
@@ -3380,7 +3538,7 @@ impl App {
     }
 
     /// Mirror the edited Katana patch into the PC engine's parameters (cheap: atomics only).
-    fn sync_dsp(&mut self) {
+    pub(crate) fn sync_dsp(&mut self) {
         use haze_dsp::P;
         let d = self.dsp.clone();
         let e = &self.edit;
@@ -4057,7 +4215,7 @@ impl App {
         self.refresh_history();
         self.sync_dsp();
         let ui = self.ui();
-        ui.set_ed_dirty(self.edit != self.saved);
+        ui.set_ed_dirty(self.edit != self.saved || self.rack.dirty());
         if let Some(id) = self.sel.clone() {
             self.refresh_row(&id);
         }
@@ -4181,9 +4339,10 @@ impl App {
         // live before the switch: the amp held these edits and has just dropped them, so the
         // editor follows it (Undo brings them back); edits the amp never had stay on screen
         let was_live = prev.is_some() && prev == self.sel;
-        let dropped = (follow && self.hw && was_live && self.has_unsaved())
+        let dropped = (follow && self.hw && was_live && !self.rack.dirty() && self.has_unsaved())
             .then(|| (self.sel.clone().unwrap_or_default(), self.edit.clone()));
-        if follow && self.hw && (was_live || !self.has_unsaved()) {
+        // rack, cab and second amp edits have no Undo to come back from, so they hold the editor
+        if follow && self.hw && ((was_live && !self.rack.dirty()) || !self.has_unsaved()) {
             if live.is_none() {
                 let label = SLOT_LABELS
                     .get(self.cur_slot as usize)
@@ -4920,7 +5079,7 @@ pub(crate) fn fake_neck_note(midi: i32) {
     });
 }
 
-fn with_app(f: impl FnOnce(&mut App)) {
+pub(crate) fn with_app(f: impl FnOnce(&mut App)) {
     let app = APP.with(|a| a.borrow().clone());
     if let Some(app) = app {
         // never re-enter: UI callbacks are delivered from the event loop, not from setters
@@ -5108,6 +5267,16 @@ fn bind(ui: &MainWindow) {
             if let Some(n) = a.insp {
                 a.set_node_type(n, v as i16);
             }
+        })
+    });
+    ui.on_eq_position(|post| {
+        with_app(|a| {
+            let mut routing = a.routing();
+            if a.hw || a.sel.is_none() || routing.eq_post == post {
+                return;
+            }
+            routing.eq_post = post;
+            a.set_routing(routing);
         })
     });
     ui.on_chain_preset(|i| with_app(|a| a.apply_chain_preset(i as usize)));
@@ -5542,6 +5711,10 @@ fn bind(ui: &MainWindow) {
         })
     });
     ui.on_tuner_mute_toggled(|on| with_app(|a| a.set_tuner_mute(on)));
+    ui.on_asset_action(|op, k, p| with_app(|a| a.asset_action(op.as_str(), k, p.as_str())));
+    ui.on_dual_action(|op, v| with_app(|a| a.dual_action(op.as_str(), v)));
+    ui.on_cab_action(|op, v| with_app(|a| a.cab_action(op.as_str(), v)));
+    ui.on_rack_action(|op, i, v| with_app(|a| a.rack_action(op.as_str(), i, v)));
     ui.on_pcfx_toggled(|card| {
         with_app(|a| {
             if crate::pcfx::toggle(&a.dsp, card.max(0) as usize) {
@@ -5798,6 +5971,14 @@ fn bind(ui: &MainWindow) {
             a.refresh_editor();
         })
     });
+    ui.on_gear_pedals_picked(|v| {
+        with_app(|a| {
+            a.gear_pedals = v;
+            a.ui().set_gear_pedals(v);
+            a.save_ui();
+            a.refresh_rig();
+        })
+    });
     ui.on_effect_names_picked(|v| {
         with_app(|a| {
             a.effect_names = v;
@@ -5876,8 +6057,9 @@ fn bind(ui: &MainWindow) {
                 );
             }
             p.set_name(&name);
-            match a.lib.add_patch(p, &origin, "") {
-                Ok((nid, _)) => {
+            match a.lib.add_with_studio(p, &origin, "", a.rack.document()) {
+                Ok((_, false)) => a.toast("A copy with this name already exists", true),
+                Ok((nid, true)) => {
                     a.edit = a.saved.clone();
                     a.refresh_nav();
                     a.refresh_list();
@@ -5894,6 +6076,7 @@ fn bind(ui: &MainWindow) {
     ui.on_revert(|| {
         with_app(|a| {
             a.edit = a.saved.clone();
+            a.rack_action("revert", 0, 0);
             if a.is_live() {
                 a.dev.send(Cmd::Audition(Box::new(a.edit.clone())));
             }

@@ -39,7 +39,7 @@ component FootSep inherits VerticalLayout {
     Rectangle { width: 1px; height: 14px; background: T.line; }
 }
 
-import { PedalView, Pedal, PedalKnob } from "rig.slint";
+import { PedalView, Pedal, PedalFinish, PedalKnob } from "rig.slint";
 import { SignalChain } from "signal-chain.slint";
 import { RigHeader } from "rig-header.slint";
 import { ToneRow, NavItem, Essential, TemplateRow, BlockChip } from "library.slint";
@@ -57,7 +57,7 @@ import { StartersPage } from "page-starters.slint";
 import { TunerPage, TunerString } from "page-tuner.slint";
 import { NeckDot, NeckNote } from "neck.slint";
 import { NeckPage } from "page-neck.slint";
-import { PcFxPage, PcCard, PcCtl } from "page-pcfx.slint";
+import { PcFxPage, PcCard, PcCtl, RackRow, AssetRow, CabUi, DualUi, RackControl } from "page-pcfx.slint";
 import { Picker } from "picker.slint";
 import { SlotPicker, ConfirmWrite, UnsavedDialog, ImportDialog, AddToSetlist, TagsDialog, KeysDialog, T3kSplash, T3kKeyDialog, TelemetryDialog } from "dialogs.slint";
 import { LiveView } from "live.slint";
@@ -184,6 +184,20 @@ export component MainWindow inherits Window {
     callback neck-key-picked(int);
     callback neck-scale-picked(int);
     // PC FX page
+    in-out property <bool> show-rack;
+    in property <[RackRow]> rack-rows;
+    in property <[AssetRow]> rack-assets;
+    callback asset-action(string, int, string);
+    in property <CabUi> cab-mix;
+    callback cab-action(string, int);
+    in property <DualUi> dual;
+    in property <float> a-level;
+    in property <float> b-level;
+    callback dual-action(string, int);
+    in property <bool> rack-undo;
+    in property <bool> rack-redo;
+    in property <bool> rack-unsupported;
+    callback rack-action(string, int, int);
     in property <[PcCard]> pcfx-cards;
     in property <int> pcfx-bpm: 100;
     callback pcfx-toggled(int);
@@ -199,6 +213,7 @@ export component MainWindow inherits Window {
     in property <[string]> user-tags;
     in-out property <int> sort;
     in property <int> ui-scale: 100;
+    in property <bool> gear-pedals;
 
     // --- amp connection
     in property <bool> connected;
@@ -230,6 +245,8 @@ export component MainWindow inherits Window {
     /// edited tone is a KATANA Gen 3 patch (PUSHED is an amp type there, not PC-only)
     in property <bool> ed-gen3;
     in property <string> ed-chain-name;
+    in property <bool> eq-post;
+    callback eq-position(bool);
     in property <[ChainOpt]> chain-presets;
     callback chain-preset(int);
     in property <int> ed-fx-on;
@@ -397,6 +414,7 @@ export component MainWindow inherits Window {
     callback undo();
     callback sort-picked(int);
     callback ui-scale-picked(int);
+    callback gear-pedals-picked(bool);
     callback skin-picked(int);
     callback effect-names-picked(bool);
     callback hints-toggled(bool);
@@ -528,11 +546,13 @@ export component MainWindow inherits Window {
             // dialogs reject the keys they do not use: nothing may reach the rig behind them
             if modal-open { return reject; }
             if e.modifiers.control && (e.text == "z" || e.text == "Z") {
-                if e.modifiers.shift { redo(); } else { undo(); }
+                if page == 5 && show-rack {
+                    rack-action(e.modifiers.shift ? "redo" : "undo", 0, 0);
+                } else if e.modifiers.shift { redo(); } else { undo(); }
                 return accept;
             }
             if e.modifiers.control && (e.text == "y" || e.text == "Y") {
-                redo();
+                if page == 5 && show-rack { rack-action("redo", 0, 0); } else { redo(); }
                 return accept;
             }
             if e.text == Key.F1 || e.text == "?" {
@@ -588,6 +608,7 @@ export component MainWindow inherits Window {
                 z: 10; // its tooltips hang over the page below
                 area: root.area;
                 compact: root.bar-width < (hw-mode ? 1400px : 1540px);
+                narrow: root.bar-width < 1020px;
                 library-count: nav.length > 1 ? nav[1].count : "";
                 has-selection: has-selection;
                 ed-name: ed-name;
@@ -638,8 +659,14 @@ export component MainWindow inherits Window {
                 horizontal-stretch: 1;
                 spacing: 0px;
                 // ============================================= page: Rig
-                if page == 0: VerticalLayout {
+                if page == 0: rig-scroll := Flickable {
                 vertical-stretch: 1;
+                // Keep the full rig reachable when zoom leaves less room than the deck and dock need.
+                content-height: max(self.height, stage.deck-h + dock.min-height + (connected && hw-mode ? 48px : 0px));
+                interactive: self.content-height > self.height;
+                VerticalLayout {
+                width: rig-scroll.width;
+                height: rig-scroll.content-height;
                 // ============================================= stage: tone header + signal chain
                 stage := Rectangle {
                     property <length> deck-h: 308px;
@@ -718,6 +745,8 @@ export component MainWindow inherits Window {
                             insp-open: insp-open;
                             drop-ok: drop-ok;
                             ed-chain-name: ed-chain-name;
+                            eq-post: root.eq-post;
+                            eq-position(post) => { root.eq-position(post); }
                             ed-live: ed-live;
                             chain-presets: chain-presets;
                             knob-sel <=> knob-sel;
@@ -807,6 +836,7 @@ export component MainWindow inherits Window {
                 }
 
                 }
+                }
 
                 // ============================================= page: Library
                 if page == 1: LibraryPage {
@@ -877,6 +907,23 @@ export component MainWindow inherits Window {
                     vertical-stretch: 1;
                     engine: !T.hw && audio-running;
                     cards: pcfx-cards;
+                    studio <=> root.show-rack;
+                    rows: root.rack-rows;
+                    assets: root.rack-assets;
+                    cab: root.cab-mix;
+                    cab-edit(op,v) => { root.cab-action(op,v); }
+                    dual: root.dual;
+                    a-level: root.a-level;
+                    b-level: root.b-level;
+                    dual-edit(op,v) => { root.dual-action(op,v); }
+                    asset(op,k,p) => { root.asset-action(op,k,p); }
+                    tone: root.has-selection ? root.ed-name : "";
+                    dirty: root.ed-dirty;
+                    can-undo: root.rack-undo;
+                    can-redo: root.rack-redo;
+                    unsupported: root.rack-unsupported;
+                    action(op,i,v) => { root.rack-action(op,i,v); }
+                    save => { root.save(); }
                     bpm: pcfx-bpm;
                     toggled(c) => { pcfx-toggled(c); }
                     set(c, i, v) => { pcfx-set(c, i, v); }
@@ -1191,7 +1238,8 @@ export component MainWindow inherits Window {
         if show-settings: SettingsDialog {
             initial-section: root.settings-section;
             dismissed => { show-settings = false; }
-            ui-scale: ui-scale;
+            ui-scale: root.ui-scale;
+            gear-pedals: root.gear-pedals;
             has-telemetry: has-telemetry;
             telemetry: telemetry;
             update-check: update-check;
@@ -1212,7 +1260,8 @@ export component MainWindow inherits Window {
             skin-picked(i) => { skin-picked(i); }
             effect-names-picked(v) => { effect-names-picked(v); }
             hints-toggled(v) => { hints-toggled(v); }
-            ui-scale-picked(z) => { ui-scale-picked(z); }
+            ui-scale-picked(z) => { root.ui-scale-picked(z); }
+            gear-pedals-picked(v) => { root.gear-pedals-picked(v); }
             audio-device-request(inp) => { audio-device-request(inp); }
             audio-buffer-picked(b) => { audio-buffer-picked(b); }
             audio-rate-picked(r) => { audio-rate-picked(r); }

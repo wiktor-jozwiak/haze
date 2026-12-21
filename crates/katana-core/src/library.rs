@@ -39,6 +39,9 @@ pub struct Tone {
     pub model: Model,
     /// block key → hex bytes
     pub blocks: BTreeMap<String, String>,
+    /// Opaque PC-only document. Never part of the patch sent over MIDI or exported to TSL.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub studio: Option<serde_json::Value>,
     #[serde(skip)]
     pub patch: Patch,
 }
@@ -240,6 +243,17 @@ impl Library {
         origin: &str,
         memo: &str,
     ) -> io::Result<(String, bool)> {
+        self.add_with_studio(patch, origin, memo, None)
+    }
+
+    /// Save a copy together with its PC effects in the same atomic write.
+    pub fn add_with_studio(
+        &mut self,
+        patch: Patch,
+        origin: &str,
+        memo: &str,
+        studio: Option<serde_json::Value>,
+    ) -> io::Result<(String, bool)> {
         if let Some(t) = self.find_by_content(&patch) {
             return Ok((t.id.clone(), false));
         }
@@ -254,6 +268,7 @@ impl Library {
             created: ts,
             modified: ts,
             model: patch.model(),
+            studio,
             blocks: BTreeMap::new(),
             patch,
         };

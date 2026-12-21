@@ -1621,6 +1621,7 @@ dependencies = [
  "libc",
  "realfft",
  "rtrb",
+ "serde",
  "serde_json",
 ]
 
@@ -2380,6 +2381,7 @@ dependencies = [
  "katana-midi",
  "libc",
  "png 0.18.1",
+ "serde",
  "serde_json",
  "sha2",
  "slint",
@@ -4141,6 +4143,7 @@ dependencies = [
  "const-field-offset",
  "i-slint-backend-linuxkms",
  "i-slint-backend-selector",
+ "i-slint-backend-winit",
  "i-slint-common",
  "i-slint-core",
  "i-slint-core-macros",

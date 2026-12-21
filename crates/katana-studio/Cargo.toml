@@ -21,9 +21,10 @@ sha2 = "0.10"
 tempfile = "3"
 base64 = "0.22"
 getrandom = "0.2"
+serde.workspace = true
 serde_json.workspace = true
 # CPU software renderer only: no GL/Vulkan context, partial redraws, small RSS.
-slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software"] }
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "unstable-winit-030"] }
 
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
 libc = "0.2"

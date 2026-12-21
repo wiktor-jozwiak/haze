@@ -38,6 +38,7 @@ mod snapshot;
 mod t3k;
 mod telemetry;
 mod templates;
+mod tone_cli;
 #[cfg(test)]
 mod uitest;
 mod update;
@@ -66,9 +67,16 @@ fn main() {
     if !args.is_empty() {
         attach_console();
     }
-    let root = std::env::var_os("KATANA_STUDIO_LIBRARY")
+    let root: std::path::PathBuf = std::env::var_os("KATANA_STUDIO_LIBRARY")
         .map(Into::into)
         .unwrap_or_else(Library::default_root);
+    if args.first().is_some_and(|arg| arg == "tone") {
+        std::process::exit(tone_cli::run(&root, &args[1..]));
+    }
+    if matches!(args.as_slice(), [arg] if matches!(arg.as_str(), "--help" | "-h" | "help")) {
+        println!("Haze — BOSS KATANA tone editor\n\n  haze                  Open the editor\n  haze tone --help      Create and inspect tones\n  haze list             List library tones\n  haze import PATH      Import a TSL file or directory\n  haze dump NAME        Show raw tone parameters\n  haze probe            Check the amp connection");
+        return;
+    }
     let mut lib = match Library::open(&root) {
         Ok(l) => l,
         Err(e) => {

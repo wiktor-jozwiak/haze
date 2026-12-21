@@ -4,13 +4,15 @@
 
 use crate::blocks::{Amp, Drive, Gate, HumFilter, Limiter, Modulation, Trim, TRIM_MAKEUP};
 use crate::conv::{Cabinet, IrSpectrum};
-use crate::filters::{db, Fade, NoDenormals, Smooth};
+use crate::dual::{Branch, Settings, MAX_ALIGN};
+use crate::filters::{db, DelayLine, Fade, NoDenormals, Smooth};
 use crate::fx::{Comp, Echo, EqSlot, Verb};
 use crate::fxunit::FxUnit;
 use crate::nam::NamAmp;
 use crate::params::{EqKey, Meters, Params, EQ_SLOTS, FX_SLOTS, P};
 use crate::pcfx::{PcFx, PcVals};
 use crate::practice::{Drums, Kit, LoopAction, LoopState, Looper};
+use crate::rack::{Block, Rack};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
@@ -25,6 +27,12 @@ const POST_OUT: f32 = 10.0;
 pub const DRUM_MAKEUP: f32 = 5.4;
 
 pub enum Cmd {
+    SetRack(Rack),
+    /// second amp branch (None: off), crossfaded in
+    SetDual(Option<Box<Branch>>),
+    /// its knobs, mixer and which side is audible
+    EditDual(Settings, [bool; 2]),
+    EditRackBlock(Block),
     /// Replace the user IR (slot 3) or a built-in slot.
     SetIr(usize, Box<IrSpectrum>),
     /// Replace the DI loop (built-in riff or a loaded .wav).
@@ -52,12 +60,38 @@ pub enum Cmd {
 
 /// Objects the audio thread hands back to be dropped elsewhere.
 pub enum Trash {
+    Rack(Rack),
+    Dual(Box<Branch>),
     Ir(Box<IrSpectrum>),
     Di(Box<Vec<f32>>),
     Loop(Box<[f32]>),
     /// A looper export: the copy and its length in frames (0: there was nothing to copy).
     LoopExport(Box<[f32]>, usize),
     Nam(Box<NamAmp>),
+}
+
+// Each side of the amp needs its own filter history. Moving a live EQ fades
+// out the old side while the other fades in at its own signal level.
+struct RoutedEq {
+    filter: EqSlot,
+    fade: Fade,
+    target: bool,
+}
+
+impl RoutedEq {
+    fn new(fs: f32, target: bool) -> Self {
+        Self {
+            filter: EqSlot::new(fs),
+            fade: Fade::new(fs, target),
+            target,
+        }
+    }
+
+    fn tick(&mut self, x: f32) -> f32 {
+        // Ease in both sides to avoid compounding boosts midway through a move.
+        let blend = self.fade.next(self.target);
+        x + blend * blend * (self.filter.tick(x) - x)
+    }
 }
 
 pub struct Chain {
@@ -75,11 +109,19 @@ pub struct Chain {
     nam: Option<Box<NamAmp>>,
     cabinet: Cabinet,
     comp: Comp,
-    eqs: [EqSlot; EQ_SLOTS],
+    eqs: [[RoutedEq; EQ_SLOTS]; 2],
     /// the MOD and FX slots' wah / pitch / slicer / ... types
     units: [FxUnit; FX_SLOTS],
     /// PC-only effects after the patch's chain
     pc: PcFx,
+    rack: Rack,
+    previous_rack: Option<Rack>,
+    rack_fade: Fade,
+    dual: Option<Box<Branch>>,
+    previous_dual: Option<Box<Branch>>,
+    dual_fade: Fade,
+    /// holds the main path back when branch B is the later one
+    align_a: DelayLine,
     modu: Modulation,
     delay: Echo,
     delay2: Echo,
@@ -128,7 +170,6 @@ struct Fades {
     delay: Fade,
     delay2: Fade,
     reverb: Fade,
-    eq: [Fade; EQ_SLOTS],
     unit: [Fade; FX_SLOTS],
 }
 
@@ -186,9 +227,22 @@ impl Chain {
             nam: None,
             cabinet: Cabinet::new(fs, (params.get(P::CabIr) as usize).min(3)),
             comp: Comp::new(fs),
-            eqs: std::array::from_fn(|_| EqSlot::new(fs)),
+            eqs: std::array::from_fn(|side| {
+                std::array::from_fn(|i| {
+                    let on = params.get_i(Params::eq(i, EqKey::On)) >= 0.5;
+                    let pre = params.get_i(Params::eq(i, EqKey::Pre)) >= 0.5;
+                    RoutedEq::new(fs, on && side == pre as usize)
+                })
+            }),
             units: std::array::from_fn(|_| FxUnit::new(fs)),
             pc: PcFx::new(fs),
+            rack: Rack::default(),
+            previous_rack: None,
+            rack_fade: Fade::new(fs, true),
+            dual: None,
+            previous_dual: None,
+            dual_fade: Fade::new(fs, true),
+            align_a: DelayLine::new(MAX_ALIGN),
             modu: Modulation::new(fs),
             delay: Echo::new(fs),
             delay2: Echo::new(fs),
@@ -222,9 +276,6 @@ impl Chain {
                     delay: f(P::DelayOn),
                     delay2: f(P::Delay2On),
                     reverb: f(P::ReverbOn),
-                    eq: std::array::from_fn(|i| {
-                        Fade::new(fs, params.get_i(Params::eq(i, EqKey::On)) >= 0.5)
-                    }),
                     unit: std::array::from_fn(|i| {
                         Fade::new(fs, params.get_i(Params::fx(i, EqKey::On)) >= 0.5)
                     }),
@@ -265,8 +316,49 @@ impl Chain {
     }
 
     fn poll_cmds(&mut self) {
-        while let Ok(c) = self.cmds.pop() {
+        // The outgoing graph lives until its crossfade ends and the control
+        // thread can reclaim it. Never drop a delay line in the callback.
+        if self.rack_fade.v >= 1.0 {
+            if let Some(old) = self.previous_rack.take() {
+                if let Err(rtrb::PushError::Full(Trash::Rack(old))) =
+                    self.trash.push(Trash::Rack(old))
+                {
+                    self.previous_rack = Some(old);
+                }
+            }
+        }
+        if self.dual_fade.v >= 1.0 {
+            if let Some(old) = self.previous_dual.take() {
+                if let Err(rtrb::PushError::Full(Trash::Dual(old))) =
+                    self.trash.push(Trash::Dual(old))
+                {
+                    self.previous_dual = Some(old);
+                }
+            }
+        }
+        while !self.cmds.is_empty() {
+            if self.previous_dual.is_some() && matches!(self.cmds.peek(), Ok(Cmd::SetDual(_))) {
+                break;
+            }
+            if self.previous_rack.is_some() && matches!(self.cmds.peek(), Ok(Cmd::SetRack(_))) {
+                break;
+            }
+            let Ok(c) = self.cmds.pop() else { break };
             match c {
+                Cmd::SetRack(next) => {
+                    self.previous_rack = Some(std::mem::replace(&mut self.rack, next));
+                    self.rack_fade.v = 0.0;
+                }
+                Cmd::EditRackBlock(value) => self.rack.edit(value),
+                Cmd::SetDual(next) => {
+                    self.previous_dual = std::mem::replace(&mut self.dual, next);
+                    self.dual_fade.v = 0.0;
+                }
+                Cmd::EditDual(settings, audible) => {
+                    if let Some(d) = self.dual.as_mut() {
+                        d.edit(settings, audible);
+                    }
+                }
                 Cmd::SetIr(slot, ir) => {
                     let old = self.cabinet.replace(slot.min(3), ir);
                     // ring full: keep it rather than free here (leaks one IR at worst)
@@ -484,23 +576,26 @@ impl Chain {
                 p.get(P::CompToneDb),
             );
         }
-        // EQ slots: on / pre flags as bit masks, coefficients refreshed only on change
-        let (mut eq_pre, mut eq_post) = (0u8, 0u8);
-        let mut eq_on = [false; EQ_SLOTS];
-        for (i, e) in self.eqs.iter_mut().enumerate() {
-            eq_on[i] = p.get_i(Params::eq(i, EqKey::On)) >= 0.5;
-            // a slot switched off keeps running while it fades out
-            if !self.fades.eq[i].live(eq_on[i]) {
-                continue;
-            }
-            let v: [f32; 11] = std::array::from_fn(|k| p.get_i(Params::eq(i, EqKey::V(k))));
-            e.set(p.get_i(Params::eq(i, EqKey::Kind)) as i32, &v);
-            if p.get_i(Params::eq(i, EqKey::Pre)) >= 0.5 {
-                eq_pre |= 1 << i;
-            } else {
-                eq_post |= 1 << i;
+        let mut eq_masks = [0u8; 2];
+        for i in 0..EQ_SLOTS {
+            let on = p.get_i(Params::eq(i, EqKey::On)) >= 0.5;
+            let pre = p.get_i(Params::eq(i, EqKey::Pre)) >= 0.5;
+            for (side, bank) in self.eqs.iter_mut().enumerate() {
+                let e = &mut bank[i];
+                e.target = on && side == pre as usize;
+                if e.target {
+                    if e.fade.v == 0.0 {
+                        e.filter = EqSlot::new(self.fs);
+                    }
+                    let v = std::array::from_fn(|k| p.get_i(Params::eq(i, EqKey::V(k))));
+                    e.filter.set(p.get_i(Params::eq(i, EqKey::Kind)) as i32, &v);
+                }
+                if e.fade.live(e.target) {
+                    eq_masks[side] |= 1 << i;
+                }
             }
         }
+        let [eq_post, eq_pre] = eq_masks;
         // effect units: kind and values per slot, 0 = off (or faded out)
         let mut unit_kind = [0i32; FX_SLOTS];
         let mut unit_on = [false; FX_SLOTS];
@@ -633,6 +728,7 @@ impl Chain {
         let mut in_peak = 0f32;
         let mut out_peak = 0f32;
         let (mut g_peak, mut d_peak, mut l_peak) = (0f32, 0f32, 0f32);
+        let (mut pa, mut pb) = (0f32, 0f32);
         for i in 0..out_l.len() {
             let src = if use_di {
                 let s = self.di[self.di_pos];
@@ -667,11 +763,9 @@ impl Chain {
                 self.fades.comp.next(comp_on);
                 x = self.fades.comp.mix(x, self.comp.tick(x));
             }
-            for (i, e) in self.eqs.iter_mut().enumerate() {
+            for (i, e) in self.eqs[1].iter_mut().enumerate() {
                 if eq_pre & (1 << i) != 0 {
-                    let f = &mut self.fades.eq[i];
-                    f.next(eq_on[i]);
-                    x = f.mix(x, e.tick(x));
+                    x = e.tick(x);
                 }
             }
             for (s, u) in self.units.iter_mut().enumerate() {
@@ -701,6 +795,16 @@ impl Chain {
                     [K_DAMT, K_DTONE, K_DLVL].map(|k| self.knobs[k].next(targets[k]));
                 x = self.fades.drive.mix(x, self.drive.tick(x, dm, da, dt, dl));
             }
+            x = if self.rack_fade.v < 1.0 {
+                let a = self.previous_rack.as_mut().unwrap().tick_pre(x);
+                let b = self.rack.tick_pre(x);
+                // advanced once per sample, at the post-amp point
+                a + self.rack_fade.v * (b - a)
+            } else {
+                self.rack.tick_pre(x)
+            };
+            // both branches hear the same pedals
+            let split = x;
             let [bass, mid, treble, pres, res]: [f32; 5] =
                 std::array::from_fn(|k| self.knobs[K_TONE + k].next(tone[k]));
             let ag = self.amp_gain.next(gain);
@@ -717,6 +821,18 @@ impl Chain {
                 self.fades.cab.next(cab_on);
                 x = self.fades.cab.mix(x, speaker);
             }
+            // whichever branch computes later sets the time; the other one waits
+            let late_a = self
+                .nam
+                .as_ref()
+                .filter(|_| nam_on)
+                .map_or(0.0, |n| n.latency())
+                + if cab_on { crate::conv::B as f32 } else { 0.0 };
+            let late_b = self.dual.as_ref().map_or(late_a, |d| d.latency());
+            self.align_a.push(x);
+            if late_b > late_a {
+                x = self.align_a.read(late_b - late_a);
+            }
             // after the amp the signal runs ~20 dB above the guitar level the compressor and
             // the envelope-driven units (touch wah, slow gear, humanizer) are calibrated for:
             // they work on it scaled down into that range and hand it back
@@ -727,11 +843,9 @@ impl Chain {
                     .comp
                     .mix(x, self.comp.tick(x * POST_IN) * POST_OUT);
             }
-            for (i, e) in self.eqs.iter_mut().enumerate() {
+            for (i, e) in self.eqs[0].iter_mut().enumerate() {
                 if eq_post & (1 << i) != 0 {
-                    let f = &mut self.fades.eq[i];
-                    f.next(eq_on[i]);
-                    x = f.mix(x, e.tick(x));
+                    x = e.tick(x);
                 }
             }
             for (s, u) in self.units.iter_mut().enumerate() {
@@ -757,6 +871,26 @@ impl Chain {
                 }
                 (x, x)
             };
+            if self.dual.is_some() || self.previous_dual.is_some() {
+                let side = |d: &mut Option<Box<Branch>>| match d {
+                    Some(d) => {
+                        let extra = (late_a - d.latency()).max(0.0);
+                        let y = d.tick(split, extra);
+                        d.mix(l, r, y)
+                    }
+                    None => (l, r, 0.0, 0.0),
+                };
+                let new = side(&mut self.dual);
+                let (nl, nr) = if self.dual_fade.v < 1.0 {
+                    let old = side(&mut self.previous_dual);
+                    let f = self.dual_fade.next(true);
+                    (old.0 + f * (new.0 - old.0), old.1 + f * (new.1 - old.1))
+                } else {
+                    (new.0, new.1)
+                };
+                (l, r) = (nl, nr);
+                (pa, pb) = (pa.max(new.2), pb.max(new.3));
+            }
             // delays and reverb: the input fades with the switch, the tail rings on (trails);
             // DIRECT applies only while the block is on
             if run_d1 {
@@ -790,6 +924,14 @@ impl Chain {
                 let g = 1.0 + (dir - 1.0) * f;
                 (l, r) = (l * g + a, r * g + b);
             }
+            if self.rack_fade.v < 1.0 {
+                let (a, b) = self.previous_rack.as_mut().unwrap().tick(l, r);
+                let (x, y) = self.rack.tick(l, r);
+                let f = self.rack_fade.next(true);
+                (l, r) = (a + f * (x - a), b + f * (y - b));
+            } else {
+                (l, r) = self.rack.tick(l, r);
+            }
             (l, r) = self.pc.stereo(l, r, &pcv);
             // a feedback block that went non-finite would otherwise ring NaN/inf for ever:
             // wipe the recirculating state and drop this sample
@@ -797,6 +939,10 @@ impl Chain {
                 self.reverb.reset();
                 self.delay.reset();
                 self.delay2.reset();
+                self.rack.reset();
+                if let Some(old) = &mut self.previous_rack {
+                    old.reset();
+                }
                 self.units.iter_mut().for_each(FxUnit::reset);
                 self.pc.reset();
                 (l, r) = (0.0, 0.0);
@@ -899,6 +1045,8 @@ impl Chain {
         Meters::raise(&self.meters.drum_peak, d_peak);
         Meters::raise(&self.meters.loop_peak, l_peak);
         Meters::raise(&self.meters.out_peak, out_peak);
+        Meters::raise(&self.meters.a_peak, pa);
+        Meters::raise(&self.meters.b_peak, pb);
         if in_peak >= 0.99 {
             self.meters
                 .in_clip

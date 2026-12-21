@@ -9,6 +9,7 @@ cpal = "0.15"
 hound = "3.5.1"
 realfft = "3.5.1"
 rtrb = "0.4.1"
+serde.workspace = true
 serde_json.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]

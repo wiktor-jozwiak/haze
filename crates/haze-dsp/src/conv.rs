@@ -4,6 +4,7 @@
 //! IRs are converted to partition spectra off the audio thread (`IrSpectrum::new`) and handed
 //! over as a `Box`; the convolver swaps them in without allocating.
 
+use crate::filters::Biquad;
 use realfft::num_complex::Complex;
 use realfft::{ComplexToReal, RealFftPlanner, RealToComplex};
 use std::sync::Arc;
@@ -435,6 +436,92 @@ pub fn level_by_band(x: &mut [f32], fs: f32) {
     x.iter_mut().for_each(|v| *v *= g);
 }
 
+/// Two impulse responses of one cabinet mixed into one, off the audio thread.
+#[derive(Clone, Copy, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CabMix {
+    /// dB
+    pub a: i32,
+    /// dB
+    pub b: i32,
+    /// flip B's polarity
+    pub invert: bool,
+    /// B's delay, hundredths of a millisecond
+    pub delay: i32,
+    /// low cut, Hz
+    pub hp: i32,
+    /// high cut, Hz
+    pub lp: i32,
+}
+
+impl Default for CabMix {
+    fn default() -> Self {
+        Self {
+            a: -6,
+            b: -6,
+            invert: false,
+            delay: 0,
+            hp: CabMix::HP.0,
+            lp: CabMix::LP.1,
+        }
+    }
+}
+
+impl CabMix {
+    pub const LEVEL: (i32, i32) = (-24, 6);
+    pub const DELAY: (i32, i32) = (0, 500);
+    /// at the bottom of its range the low cut is off; the high cut at the top of its range
+    pub const HP: (i32, i32) = (20, 500);
+    pub const LP: (i32, i32) = (2000, 20000);
+
+    pub fn valid(&self) -> bool {
+        let within = |v, r: (i32, i32)| (r.0..=r.1).contains(&v);
+        within(self.a, Self::LEVEL)
+            && within(self.b, Self::LEVEL)
+            && within(self.delay, Self::DELAY)
+            && within(self.hp, Self::HP)
+            && within(self.lp, Self::LP)
+    }
+
+    /// `solo`: 1 hears only A, 2 only B, anything else both. Levels are not normalised
+    /// afterwards: cancelling and reinforcing is what the controls are for.
+    pub fn blend(&self, a: &[f32], b: &[f32], solo: u8, fs: f32) -> Vec<f32> {
+        let gain = |db: i32| 10f32.powf(db as f32 / 20.0);
+        let ga = if solo == 2 { 0.0 } else { gain(self.a) };
+        let gb = if solo == 1 { 0.0 } else { gain(self.b) };
+        let gb = if self.invert { -gb } else { gb };
+        let delay = self.delay as f32 * 1e-5 * fs;
+        let (whole, frac) = (delay as usize, delay.fract());
+        // the cuts ring on after the IRs end: leave room for that tail
+        let cut_at = if self.hp > Self::HP.0 {
+            Some(self.hp)
+        } else {
+            (self.lp < Self::LP.1).then_some(self.lp)
+        };
+        let tail = cut_at.map_or(0, |hz| (2.0 * fs / hz as f32) as usize);
+        let len = (a.len().max(b.len() + whole + 1) + tail).min(MAX_IR);
+        let at = |x: &[f32], i: Option<usize>| i.and_then(|i| x.get(i)).copied().unwrap_or(0.0);
+        let mut out: Vec<f32> = (0..len)
+            .map(|i| {
+                let late = at(b, i.checked_sub(whole)) * (1.0 - frac)
+                    + at(b, i.checked_sub(whole + 1)) * frac;
+                ga * at(a, Some(i)) + gb * late
+            })
+            .collect();
+        let mut cut = Biquad::new();
+        if self.hp > Self::HP.0 {
+            cut.highpass(self.hp as f32, std::f32::consts::FRAC_1_SQRT_2, fs);
+            out.iter_mut().for_each(|v| *v = cut.tick(*v));
+        }
+        if self.lp < Self::LP.1 {
+            let mut cut = Biquad::new();
+            cut.lowpass(self.lp as f32, std::f32::consts::FRAC_1_SQRT_2, fs);
+            out.iter_mut().for_each(|v| *v = cut.tick(*v));
+        }
+        out
+    }
+}
+
 /// Length of a .wav in seconds, from its header only.
 pub fn wav_seconds(path: &std::path::Path) -> Result<f32, String> {
     let r = hound::WavReader::open(path).map_err(|e| e.to_string())?;
@@ -518,5 +605,55 @@ mod tests {
         let mut z = vec![0f32; 64];
         level_by_band(&mut z, fs);
         assert!(z.iter().all(|v| *v == 0.0));
+    }
+}
+
+#[cfg(test)]
+mod cab_mix_tests {
+    use super::*;
+
+    #[test]
+    fn a_short_ir_keeps_the_tail_of_its_cut() {
+        let mix = CabMix {
+            a: 0,
+            lp: 2000,
+            ..Default::default()
+        };
+        let out = mix.blend(&[1.0], &[0.0], 1, 48000.0);
+        let dc: f32 = out.iter().sum();
+        assert!((dc - 1.0).abs() < 0.02, "{dc} over {} samples", out.len());
+    }
+
+    #[test]
+    fn identical_irs_cancel_when_one_is_inverted() {
+        let ir = builtin_cab(2, 48000.0);
+        let mix = CabMix {
+            invert: true,
+            ..Default::default()
+        };
+        assert!(mix.blend(&ir, &ir, 0, 48000.0).iter().all(|v| *v == 0.0));
+        let solo = mix.blend(&ir, &ir, 1, 48000.0);
+        assert!(solo.iter().any(|v| v.abs() > 0.01));
+    }
+
+    #[test]
+    fn delay_moves_b_and_cuts_remove_their_band() {
+        let mix = CabMix {
+            a: 0,
+            b: 0,
+            delay: 100,
+            ..Default::default()
+        };
+        let out = mix.blend(&[1.0], &[1.0], 0, 48000.0);
+        assert_eq!(out[0], 1.0);
+        assert!((out[48] - 1.0).abs() < 1e-3);
+        let dc: f32 = CabMix { hp: 500, ..mix }
+            .blend(&[1.0; 4], &[1.0; 4], 0, 48000.0)
+            .iter()
+            .sum();
+        let full: f32 = mix.blend(&[1.0; 4], &[1.0; 4], 0, 48000.0).iter().sum();
+        assert!(dc.abs() < full.abs() * 0.5);
+        let dull = CabMix { lp: 2000, ..mix }.blend(&[1.0], &[0.0], 0, 48000.0);
+        assert!(dull[0] < 0.1);
     }
 }

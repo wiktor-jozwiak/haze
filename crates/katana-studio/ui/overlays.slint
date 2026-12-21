@@ -121,6 +121,7 @@ export component SettingsDialog inherits Modal {
     in property <int> initial-section;
     property <int> section: initial-section;
     in property <int> ui-scale;
+    in property <bool> gear-pedals;
     in property <string> audio-input;
     in property <string> audio-device;
     in property <int> audio-buffer;
@@ -142,6 +143,7 @@ export component SettingsDialog inherits Modal {
     callback effect-names-picked(bool);
     callback hints-toggled(bool);
     callback ui-scale-picked(int);
+    callback gear-pedals-picked(bool);
     callback audio-device-request(bool);
     callback audio-buffer-picked(int);
     callback audio-rate-picked(int);
@@ -190,6 +192,15 @@ export component SettingsDialog inherits Modal {
                             text: k;
                             active: i == T.skin;
                             clicked => { skin-picked(i); }
+                        }
+                    }
+                    if root.section == 0: PreferenceRow {
+                        label: "Pedal appearance";
+                        detail: "Give supported effects a look inspired by real pedals.";
+                        for name[i] in ["Standard", "Gear-inspired"]: Pick {
+                            text: name;
+                            active: (i == 1) == root.gear-pedals;
+                            clicked => { root.gear-pedals-picked(i == 1); }
                         }
                     }
                     if root.section == 0: PreferenceRow {
