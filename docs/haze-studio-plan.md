@@ -120,6 +120,8 @@ Po trzecim zadaniu zaktualizować wycenę. Odłożyć rozbudowane modele 3D, skl
 - [x] Odczyt danych z wersji 1 i zapis w wersji 2 przy zapisie presetu. Pole `studio.blocks` zawiera obiekty z polami `id`, `kind`, `model`, `enabled` i `values`. Kolejność i jednostki trzech wartości określa `Kind::controls` w `crates/haze-dsp/src/rack.rs`. Nieznane wersje dokumentu pozostają bez zmian.
 - [x] Odwołania do NAM i kolumny IR w presecie (pola `studio.nam` i `studio.ir`). PC FX → Studio rack → Pin current / Unpin. Plik z biblioteki zapisywany jest nazwą, plik spoza niej pełną ścieżką. Preset bez przypięcia korzysta z globalnego wyboru. Brakujący plik zostaje w presecie, gra wbudowany model, a Locate pozwala wskazać nowy. Ładowanie w działającym silniku audio nie ma testu automatycznego.
 - [x] Pozycja bloku racka: Pre amp (mono, przed wzmacniaczem) albo Post amp (stereo). Pole `pre` w bloku, brak pola oznacza Post. Nowy Drive i Compressor domyślnie Pre. Lista pokazuje bloki w kolejności sygnału.
+- [x] Etap 2, mikser IR: PC FX → Cab mix. Drugi IR z biblioteki, poziom A i B, polaryzacja i opóźnienie B (0–5 ms), filtry dolno- i górnoprzepustowe, solo A/B. Oba IR są miksowane w jeden poza wątkiem audio. Pole `studio.cab` w presecie.
+- [ ] Panorama IR (wymaga stereo za kolumną, razem z etapem 3), mikrofony i udział pomieszczenia.
 - [ ] Parametry wzmacniacza i kolumny w dokumencie.
 
 Testy można powtórzyć poleceniami `cargo test -p haze-dsp --test studio -- --nocapture` oraz `cargo test -p katana-studio uitest::ui_flows`.

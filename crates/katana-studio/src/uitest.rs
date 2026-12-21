@@ -188,6 +188,37 @@ fn ui_flows() {
     rack("remove", 0, 0);
     rack("remove", 0, 0);
     ui.invoke_save();
+    // A second cabinet IR, saved with the preset and dropped by another one.
+    let cab = |op: &str, v| ui.invoke_cab_action(op.into(), v);
+    let irs = root.join("irs");
+    std::fs::create_dir_all(&irs).unwrap();
+    for name in ["one.wav", "two.wav"] {
+        std::fs::write(irs.join(name), b"RIFF").unwrap();
+    }
+    cab("add", 0);
+    cab("step", 1);
+    cab("delay", 42);
+    cab("invert", 0);
+    cab("solo", 2);
+    let m = ui.get_cab_mix();
+    assert!(m.on && m.invert && !m.missing);
+    assert_eq!(
+        (m.name.as_str(), m.delay_text.as_str(), m.solo),
+        ("two.wav", "0.42 ms", 2)
+    );
+    ui.invoke_save();
+    ui.invoke_tone_clicked(0);
+    assert!(!ui.get_cab_mix().on);
+    std::fs::remove_file(irs.join("two.wav")).unwrap();
+    ui.invoke_tone_clicked(2);
+    let m = ui.get_cab_mix();
+    assert!(m.on && m.missing && m.solo == 0 && m.delay.value == 42);
+    cab("remove", 0);
+    assert!(ui.get_ed_dirty());
+    ui.invoke_revert();
+    assert!(ui.get_cab_mix().on && !ui.get_ed_dirty());
+    cab("remove", 0);
+    ui.invoke_save();
     // Moving a block in front of the amp lists it first; a new drive starts there.
     rack("add", 0, 0);
     rack("add", 0, 3);

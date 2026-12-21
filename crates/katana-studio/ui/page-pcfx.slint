@@ -247,8 +247,24 @@ export struct AssetRow {
     can-pin: bool,
 }
 
+export struct CabUi {
+    on: bool,
+    a-name: string,
+    name: string,
+    missing: bool,
+    invert: bool,
+    solo: int,
+    a: RackControl,
+    b: RackControl,
+    delay: RackControl,
+    delay-text: string,
+    hp: RackControl,
+    lp: RackControl,
+}
+
 component RackSlider inherits HorizontalLayout {
     in property <RackControl> ctl;
+    in property <string> display: ctl.value + ctl.unit;
     callback edited(int);
     spacing: 6px;
     Text { text: root.ctl.label; color: T.text-2; font-size: 12px; vertical-alignment: center; }
@@ -256,7 +272,7 @@ component RackSlider inherits HorizontalLayout {
         horizontal-stretch: 1;
         min-width: 80px;
         value: (root.ctl.value - root.ctl.minimum) / max(1, root.ctl.maximum - root.ctl.minimum);
-        text: root.ctl.value + root.ctl.unit;
+        text: root.display;
         hue: T.accent;
         moved(v) => { root.edited(round(root.ctl.minimum + v * (root.ctl.maximum - root.ctl.minimum))); }
     }
@@ -269,6 +285,9 @@ export component PcFxPage inherits VerticalLayout {
     in property <[RackRow]> rows;
     in property <[AssetRow]> assets;
     callback asset(string, int, string);
+    in property <CabUi> cab;
+    callback cab-edit(string, int);
+    in-out property <bool> cab-view: false;
     in property <string> tone;
     in property <bool> dirty;
     in property <bool> unsupported;
@@ -291,14 +310,15 @@ export component PcFxPage inherits VerticalLayout {
         VerticalLayout {
             spacing: 2px;
             Text {
-                text: root.studio ? "Studio rack" : "PC FX";
+                text: root.cab-view ? "Cabinet" : root.studio ? "Studio rack" : "PC FX";
                 color: T.text;
                 font-family: T.display;
                 font-size: 24px;
                 font-weight: 700;
             }
             Text {
-                text: root.studio ? "Pre amp blocks play first, then the amp, then Post amp. Drag the numbered handles to reorder."
+                text: root.cab-view ? "Two impulse responses of one cabinet, saved with the preset."
+                    : root.studio ? "Pre amp blocks play first, then the amp, then Post amp. Drag the numbered handles to reorder."
                     : root.engine
                     ? "Effects the amp can't do, after the patch's chain. Rhythm follows the practice tempo (" + root.bpm + " BPM)."
                     : "Start the PC engine to hear these. Settings are kept.";
@@ -307,10 +327,65 @@ export component PcFxPage inherits VerticalLayout {
             }
         }
         Rectangle { horizontal-stretch: 1; }
-        Btn { text: "Global FX"; active: !root.studio; clicked => { root.studio = false; } }
-        Btn { text: "Studio rack (" + root.rows.length + ")"; active: root.studio; clicked => { root.studio = true; } }
+        Btn { text: "Global FX"; active: !root.studio && !root.cab-view; clicked => { root.studio = false; root.cab-view = false; } }
+        Btn { text: "Studio rack (" + root.rows.length + ")"; active: root.studio && !root.cab-view; clicked => { root.studio = true; root.cab-view = false; } }
+        Btn { text: root.cab.on ? "Cab mix (2 IR)" : "Cab mix"; active: root.cab-view; clicked => { root.cab-view = true; } }
     }
-    if root.studio: VerticalLayout {
+    if root.cab-view: VerticalLayout {
+        spacing: 12px;
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: root.tone == "" ? "Load a preset to start" : root.tone + (root.dirty ? "  •" : "");
+                color: T.text;
+                font-size: 16px;
+                font-weight: 700;
+                overflow: elide;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            Btn { text: "Save preset"; primary: true; enabled: root.dirty; clicked => { root.save(); } }
+        }
+        Text {
+            text: root.cab.a-name == ""
+                ? "A: no IR loaded, so B is not heard. Pick a cabinet IR in the IR library (PC mode)."
+                : "A: " + root.cab.a-name + "  ·  B is mixed with it. Both are heard in mono.";
+            color: root.cab.a-name == "" ? T.accent : T.text-3;
+            font-size: 12px;
+            wrap: word-wrap;
+        }
+        if !root.cab.on: HorizontalLayout {
+            alignment: start;
+            Btn { text: "+ Second IR"; enabled: root.tone != "" && !root.unsupported; clicked => { root.cab-edit("add", 0); } }
+        }
+        if root.cab.on: VerticalLayout {
+            spacing: 12px;
+            HorizontalLayout {
+                spacing: 6px;
+                Text { text: "B"; color: T.text-2; vertical-alignment: center; }
+                Btn { compact: true; text: "‹"; clicked => { root.cab-edit("step", -1); } }
+                Text {
+                    text: root.cab.missing ? "Missing: " + root.cab.name : root.cab.name;
+                    color: root.cab.missing ? T.accent : T.text;
+                    overflow: elide;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                Btn { compact: true; text: "›"; clicked => { root.cab-edit("step", 1); } }
+                Btn { compact: true; text: "Solo A"; active: root.cab.solo == 1; clicked => { root.cab-edit("solo", 1); } }
+                Btn { compact: true; text: "Solo B"; active: root.cab.solo == 2; clicked => { root.cab-edit("solo", 2); } }
+                Btn { compact: true; text: "Invert B"; active: root.cab.invert; clicked => { root.cab-edit("invert", 0); } }
+                Btn { compact: true; text: "Remove"; clicked => { root.cab-edit("remove", 0); } }
+            }
+            RackSlider { ctl: root.cab.a; edited(v) => { root.cab-edit("a", v); } }
+            RackSlider { ctl: root.cab.b; edited(v) => { root.cab-edit("b", v); } }
+            RackSlider { ctl: root.cab.delay; display: root.cab.delay-text; edited(v) => { root.cab-edit("delay", v); } }
+            RackSlider { ctl: root.cab.hp; edited(v) => { root.cab-edit("hp", v); } }
+            RackSlider { ctl: root.cab.lp; edited(v) => { root.cab-edit("lp", v); } }
+        }
+        Rectangle { vertical-stretch: 1; }
+    }
+    if root.studio && !root.cab-view: VerticalLayout {
         spacing: root.row-spacing;
         HorizontalLayout {
             spacing: 8px;
@@ -449,7 +524,7 @@ export component PcFxPage inherits VerticalLayout {
         }
         Rectangle { vertical-stretch: 1; }
     }
-    if !root.studio: VerticalLayout {
+    if !root.studio && !root.cab-view: VerticalLayout {
         spacing: 12px;
         for row in 2: HorizontalLayout {
             spacing: 12px;

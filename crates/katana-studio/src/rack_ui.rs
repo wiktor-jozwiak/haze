@@ -1,6 +1,7 @@
 //! Per-tone Studio rack. A/B compares amp patches through the same PC rack.
 use super::{s, App, History};
-use crate::{AssetRow, RackControl, RackRow};
+use crate::{AssetRow, CabUi, RackControl, RackRow};
+use haze_dsp::conv::CabMix;
 use haze_dsp::{
     rack::{Block, Kind, Rack, LIMIT},
     Cmd,
@@ -20,6 +21,16 @@ struct Document {
     nam: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     ir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cab: Option<Cab>,
+}
+
+/// The second IR of the preset's cabinet and how it is mixed with the first.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Cab {
+    ir: String,
+    mix: CabMix,
 }
 
 /// Files a preset asks for: a name inside the library folder, or a full path outside it.
@@ -51,11 +62,14 @@ struct OldDelay {
     mix: i32,
 }
 
-fn decode(data: Option<&Value>) -> Option<(Vec<Block>, Assets)> {
+type Parsed = (Vec<Block>, Assets, Option<Cab>);
+
+fn decode(data: Option<&Value>) -> Option<Parsed> {
     let Some(value) = data else {
         return Some(Default::default());
     };
     let mut assets = Assets::default();
+    let mut cab = None;
     let blocks = match value.get("version")?.as_u64()? {
         1 => {
             let old: OldRack = serde_json::from_value(value.clone()).ok()?;
@@ -75,6 +89,10 @@ fn decode(data: Option<&Value>) -> Option<(Vec<Block>, Assets)> {
         2 => {
             let doc = serde_json::from_value::<Document>(value.clone()).ok()?;
             assets = [doc.nam, doc.ir];
+            cab = doc.cab;
+            if cab.as_ref().is_some_and(|c: &Cab| !c.mix.valid()) {
+                return None;
+            }
             doc.blocks
         }
         _ => return None,
@@ -84,7 +102,7 @@ fn decode(data: Option<&Value>) -> Option<(Vec<Block>, Assets)> {
             .iter()
             .enumerate()
             .all(|(i, b)| b.valid() && !blocks[..i].iter().any(|other| other.id == b.id)))
-    .then_some((blocks, assets))
+    .then_some((blocks, assets, cab))
 }
 
 pub(super) struct Editor {
@@ -92,6 +110,8 @@ pub(super) struct Editor {
     saved: Vec<Block>,
     pub(super) assets: Assets,
     saved_assets: Assets,
+    cab: Option<Cab>,
+    saved_cab: Option<Cab>,
     unsupported: Option<Value>,
     history: History<Vec<Block>>,
     rows: Rc<VecModel<RackRow>>,
@@ -106,13 +126,15 @@ impl Editor {
         } else {
             None
         };
-        let (blocks, assets) = parsed.unwrap_or_default();
+        let (blocks, assets, cab) = parsed.unwrap_or_default();
         Self {
             history: History::new(blocks.clone()),
             saved: blocks.clone(),
             blocks,
             saved_assets: assets.clone(),
             assets,
+            saved_cab: cab.clone(),
+            cab,
             unsupported,
             rows: Rc::new(VecModel::default()),
             retry: false,
@@ -123,24 +145,28 @@ impl Editor {
         if self.unsupported.is_some() {
             return self.unsupported.clone();
         }
-        (!self.blocks.is_empty() || self.assets != Assets::default()).then(|| {
-            serde_json::to_value(Document {
-                version: 2,
-                blocks: self.blocks.clone(),
-                nam: self.assets[0].clone(),
-                ir: self.assets[1].clone(),
-            })
-            .unwrap()
-        })
+        (!self.blocks.is_empty() || self.assets != Assets::default() || self.cab.is_some()).then(
+            || {
+                serde_json::to_value(Document {
+                    version: 2,
+                    blocks: self.blocks.clone(),
+                    nam: self.assets[0].clone(),
+                    ir: self.assets[1].clone(),
+                    cab: self.cab.clone(),
+                })
+                .unwrap()
+            },
+        )
     }
 
     pub(super) fn dirty(&self) -> bool {
-        self.blocks != self.saved || self.assets != self.saved_assets
+        self.blocks != self.saved || self.assets != self.saved_assets || self.cab != self.saved_cab
     }
 
     pub(super) fn mark_saved(&mut self) {
         self.saved.clone_from(&self.blocks);
         self.saved_assets.clone_from(&self.assets);
+        self.saved_cab.clone_from(&self.cab);
         self.history.end_gesture();
     }
 }
@@ -179,6 +205,7 @@ impl App {
     pub(super) fn open_rack(&mut self, data: Option<&Value>) {
         let had_blocks = !self.rack.blocks.is_empty() || self.rack.retry;
         self.rack = Editor::open(data);
+        self.cab_solo = 0;
         self.ui().set_rack_rows(self.rack.rows.clone().into());
         self.refresh_rack();
         if had_blocks || !self.rack.blocks.is_empty() {
@@ -214,7 +241,133 @@ impl App {
                 None => self.builtin_asset(kind),
             }
         }
+        // a preset that keeps the same first IR may still differ in the mix
+        if self.rack.cab.is_some() || self.cab_blended {
+            self.send_cab();
+        }
         self.refresh_assets();
+    }
+
+    fn cab_path(&self, name: &str) -> PathBuf {
+        self.asset_dir(1).join(name)
+    }
+
+    /// Put the user IR into the engine, mixed with the preset's second one if it has it.
+    /// `false`: the engine's queue is full.
+    pub(super) fn send_cab(&mut self) -> bool {
+        let Some(fs) = self.engine.as_ref().map(|e| e.fs()) else {
+            return true;
+        };
+        let second = self.rack.cab.clone().and_then(|c| {
+            let path = self.cab_path(&c.ir);
+            if self.cab_b.as_ref().is_none_or(|b| b.0 != path) {
+                let mut x = haze_dsp::conv::load_wav(&path, fs, Some(8192)).ok()?;
+                haze_dsp::conv::level_by_band(&mut x, fs);
+                self.cab_b = Some((path, x));
+            }
+            Some(c.mix)
+        });
+        let Some((name, a)) = self.cab_a.as_ref() else {
+            return true;
+        };
+        let mixed = second
+            .zip(self.cab_b.as_ref())
+            .map(|(mix, b)| mix.blend(a, &b.1, self.cab_solo, fs));
+        let blended = mixed.is_some();
+        let spec = haze_dsp::conv::IrSpectrum::new(mixed.as_deref().unwrap_or(a), name.clone());
+        let Some(e) = self.engine.as_mut() else {
+            return true;
+        };
+        let sent = e.send(Cmd::SetIr(3, Box::new(spec)));
+        if sent {
+            self.cab_blended = blended;
+        }
+        sent
+    }
+
+    fn refresh_cab(&self) {
+        let cab = self.rack.cab.as_ref();
+        let mix = cab.map_or_else(CabMix::default, |c| c.mix);
+        let control = |label, unit, (minimum, maximum): (i32, i32), value| RackControl {
+            label: s(label),
+            unit: s(unit),
+            minimum,
+            maximum,
+            value,
+        };
+        self.ui().set_cab_mix(CabUi {
+            on: cab.is_some(),
+            a_name: s(self.current_asset[1]
+                .as_ref()
+                .map_or_else(String::new, |p| crate::irlib::label(p))),
+            name: s(cab.map_or("", |c| c.ir.as_str())),
+            missing: cab.is_some_and(|c| !self.cab_path(&c.ir).is_file()),
+            invert: mix.invert,
+            solo: self.cab_solo as i32,
+            a: control("A level", " dB", CabMix::LEVEL, mix.a),
+            b: control("B level", " dB", CabMix::LEVEL, mix.b),
+            delay: control("B delay", "", CabMix::DELAY, mix.delay),
+            delay_text: s(format!("{:.2} ms", mix.delay as f32 / 100.0)),
+            hp: control("Low cut", " Hz", CabMix::HP, mix.hp),
+            lp: control("High cut", " Hz", CabMix::LP, mix.lp),
+        });
+    }
+
+    /// Controls of the two-IR cabinet. Undo does not cover them; Revert does.
+    pub(super) fn cab_action(&mut self, op: &str, value: i32) {
+        if self.hw || self.sel.is_none() || self.rack.unsupported.is_some() {
+            return;
+        }
+        let library = crate::irlib::list(self.lib.root());
+        let dir = self.asset_dir(1);
+        let mut cab = self.rack.cab.clone();
+        match (op, cab.as_mut()) {
+            ("add", None) => {
+                let Some(first) = library.first() else {
+                    return self.toast("IR library is empty: import a folder of .wav IRs", true);
+                };
+                cab = Some(Cab {
+                    ir: reference(first, &dir),
+                    mix: CabMix::default(),
+                });
+                self.cab_solo = 0;
+            }
+            ("remove", Some(_)) => {
+                cab = None;
+                self.cab_solo = 0;
+            }
+            ("step", Some(c)) if !library.is_empty() => {
+                let at = library.iter().position(|p| reference(p, &dir) == c.ir);
+                let n = library.len() as i32;
+                let i = at.map_or(0, |i| (i as i32 + value.signum()).rem_euclid(n));
+                c.ir = reference(&library[i as usize], &dir);
+            }
+            ("solo", Some(_)) => {
+                self.cab_solo = if self.cab_solo == value as u8 {
+                    0
+                } else {
+                    value.clamp(0, 2) as u8
+                };
+            }
+            ("invert", Some(c)) => c.mix.invert = !c.mix.invert,
+            (_, Some(c)) => {
+                let (slot, range) = match op {
+                    "a" => (&mut c.mix.a, CabMix::LEVEL),
+                    "b" => (&mut c.mix.b, CabMix::LEVEL),
+                    "delay" => (&mut c.mix.delay, CabMix::DELAY),
+                    "hp" => (&mut c.mix.hp, CabMix::HP),
+                    "lp" => (&mut c.mix.lp, CabMix::LP),
+                    _ => return,
+                };
+                *slot = value.clamp(range.0, range.1);
+            }
+            _ => return,
+        }
+        self.rack.cab = cab;
+        // a full queue only loses a middle position of a moving fader
+        self.send_cab();
+        self.refresh_cab();
+        self.refresh_rack();
     }
 
     /// Modelled amp or built-in cab, without forgetting the global choice.
@@ -224,6 +377,8 @@ impl App {
             self.nam_gen += 1;
             self.nam_on = false;
         } else {
+            self.cab_a = None;
+            self.cab_blended = false;
             self.user_ir = false;
             self.ui().set_ir_name(s("built-in (per amp)"));
         }
@@ -246,6 +401,7 @@ impl App {
             .collect();
         self.ui()
             .set_rack_assets(Rc::new(VecModel::from(rows)).into());
+        self.refresh_cab();
     }
 
     pub(super) fn asset_action(&mut self, op: &str, kind: i32, path: &str) {
@@ -303,8 +459,11 @@ impl App {
         if (self.hw && op != "revert") || self.sel.is_none() || self.rack.unsupported.is_some() {
             return;
         }
-        if op == "revert" && self.rack.assets != self.rack.saved_assets {
+        if op == "revert"
+            && (self.rack.assets != self.rack.saved_assets || self.rack.cab != self.rack.saved_cab)
+        {
             self.rack.assets.clone_from(&self.rack.saved_assets);
+            self.rack.cab.clone_from(&self.rack.saved_cab);
             self.apply_assets();
             self.refresh_rack();
         }
@@ -420,6 +579,17 @@ mod tests {
         assert!(editor.unsupported.is_none() && !editor.dirty());
         assert_eq!(editor.assets, [None, Some("lost.wav".into())]);
         assert_eq!(editor.document(), Some(doc));
+    }
+
+    #[test]
+    fn second_cab_ir_round_trips_and_bad_values_are_left_alone() {
+        let mut doc = serde_json::json!({"version":2,"blocks":[],"cab":{"ir":"b.wav",
+            "mix":{"a":-3,"b":-9,"invert":true,"delay":42,"hp":80,"lp":6000}}});
+        let editor = Editor::open(Some(&doc));
+        assert!(editor.unsupported.is_none() && !editor.dirty());
+        assert_eq!(editor.document(), Some(doc.clone()));
+        doc["cab"]["mix"]["delay"] = 9999.into();
+        assert!(Editor::open(Some(&doc)).unsupported.is_some());
     }
 
     #[test]

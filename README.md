@@ -132,6 +132,9 @@ Both A/B patches use the same rack. These effects stay on the PC when you send t
 amp or export a TSL file. Changing the order or model crossfades to a fresh rack over 10 ms,
 so existing repeats and reverb tails fade out.
 
+**Cab mix** adds a second cabinet IR to the loaded one, with level, polarity, delay, low and
+high cut and solo. The mix is mono and is saved with the preset.
+
 **Pin current** keeps the loaded NAM capture or cabinet IR with the preset; unpinned presets
 follow your global choice. If a pinned file is gone, the built-in model plays and the name
 stays until you **Locate** the file or **Unpin** it.

@@ -57,7 +57,7 @@ import { StartersPage } from "page-starters.slint";
 import { TunerPage, TunerString } from "page-tuner.slint";
 import { NeckDot, NeckNote } from "neck.slint";
 import { NeckPage } from "page-neck.slint";
-import { PcFxPage, PcCard, PcCtl, RackRow, AssetRow, RackControl } from "page-pcfx.slint";
+import { PcFxPage, PcCard, PcCtl, RackRow, AssetRow, CabUi, RackControl } from "page-pcfx.slint";
 import { Picker } from "picker.slint";
 import { SlotPicker, ConfirmWrite, UnsavedDialog, ImportDialog, AddToSetlist, TagsDialog, KeysDialog, T3kSplash, T3kKeyDialog, TelemetryDialog } from "dialogs.slint";
 import { LiveView } from "live.slint";
@@ -188,6 +188,8 @@ export component MainWindow inherits Window {
     in property <[RackRow]> rack-rows;
     in property <[AssetRow]> rack-assets;
     callback asset-action(string, int, string);
+    in property <CabUi> cab-mix;
+    callback cab-action(string, int);
     in property <bool> rack-undo;
     in property <bool> rack-redo;
     in property <bool> rack-unsupported;
@@ -904,6 +906,8 @@ export component MainWindow inherits Window {
                     studio <=> root.show-rack;
                     rows: root.rack-rows;
                     assets: root.rack-assets;
+                    cab: root.cab-mix;
+                    cab-edit(op,v) => { root.cab-action(op,v); }
                     asset(op,k,p) => { root.asset-action(op,k,p); }
                     tone: root.has-selection ? root.ed-name : "";
                     dirty: root.ed-dirty;

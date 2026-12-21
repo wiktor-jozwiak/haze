@@ -584,6 +584,12 @@ pub struct App {
     pub(crate) current_asset: [Option<std::path::PathBuf>; 2],
     pub(crate) from_pin: [bool; 2],
     pub(crate) nam_gen: u64,
+    /// samples of the user IR and of the preset's second one (levelled, engine rate),
+    /// whether the engine holds their mix, and which one is soloed (0 = both)
+    pub(crate) cab_a: Option<(String, Vec<f32>)>,
+    pub(crate) cab_b: Option<(std::path::PathBuf, Vec<f32>)>,
+    pub(crate) cab_blended: bool,
+    pub(crate) cab_solo: u8,
     taps: Vec<std::time::Instant>,
     // ---- IR library window: packs as listed when it opened (rows point into this)
     ir_packs: Vec<crate::irlib::Pack>,
@@ -804,6 +810,10 @@ impl App {
             current_asset: Default::default(),
             from_pin: [false; 2],
             nam_gen: 0,
+            cab_a: None,
+            cab_b: None,
+            cab_blended: false,
+            cab_solo: 0,
             taps: Vec::new(),
             ir_packs: Vec::new(),
             ir_rows: Rc::new(VecModel::default()),
@@ -2506,6 +2516,9 @@ impl App {
                 self.current_asset = Default::default();
                 self.from_pin = [false; 2];
                 self.nam_gen += 1;
+                self.cab_a = None;
+                self.cab_b = None;
+                self.cab_blended = false;
                 self.sync_dsp();
                 ui.set_ir_name(s("built-in (per amp)"));
                 ui.set_di_name(s("built-in riff"));
@@ -3448,12 +3461,16 @@ impl App {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
         let res = if ir {
-            haze_dsp::conv::load_wav(path, fs, Some(8192)).map(|mut x| {
-                // downloaded IRs come at any level: match the built-in cabs
-                haze_dsp::conv::level_by_band(&mut x, fs);
-                let spec = haze_dsp::conv::IrSpectrum::new(&x, name.clone());
-                e.send(haze_dsp::Cmd::SetIr(3, Box::new(spec)))
-            })
+            haze_dsp::conv::load_wav(path, fs, Some(8192))
+                .map(|mut x| {
+                    // downloaded IRs come at any level: match the built-in cabs
+                    haze_dsp::conv::level_by_band(&mut x, fs);
+                    x
+                })
+                .map(|x| {
+                    self.cab_a = Some((name.clone(), x));
+                    self.send_cab()
+                })
         } else {
             haze_dsp::conv::load_wav(path, fs, Some(fs as usize * 300))
                 .map(|x| e.send(haze_dsp::Cmd::SetDi(Box::new(x))))
@@ -5654,6 +5671,7 @@ fn bind(ui: &MainWindow) {
     });
     ui.on_tuner_mute_toggled(|on| with_app(|a| a.set_tuner_mute(on)));
     ui.on_asset_action(|op, k, p| with_app(|a| a.asset_action(op.as_str(), k, p.as_str())));
+    ui.on_cab_action(|op, v| with_app(|a| a.cab_action(op.as_str(), v)));
     ui.on_rack_action(|op, i, v| with_app(|a| a.rack_action(op.as_str(), i, v)));
     ui.on_pcfx_toggled(|card| {
         with_app(|a| {
