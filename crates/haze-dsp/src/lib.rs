@@ -18,6 +18,7 @@ pub mod nam;
 pub mod params;
 pub mod pcfx;
 pub mod practice;
+pub mod rack;
 pub mod tonestack;
 pub mod tuner;
 

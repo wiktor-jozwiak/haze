@@ -221,10 +221,66 @@ component Card inherits Rectangle {
     }
 }
 
+export struct RackControl {
+    label: string,
+    unit: string,
+    value: int,
+    minimum: int,
+    maximum: int,
+}
+
+export struct RackRow {
+    label: string,
+    enabled: bool,
+    pre: bool,
+    variants: bool,
+    a: RackControl,
+    b: RackControl,
+    c: RackControl,
+}
+
+export struct AssetRow {
+    title: string,
+    name: string,
+    pinned: bool,
+    missing: bool,
+    can-pin: bool,
+}
+
+component RackSlider inherits HorizontalLayout {
+    in property <RackControl> ctl;
+    callback edited(int);
+    spacing: 6px;
+    Text { text: root.ctl.label; color: T.text-2; font-size: 12px; vertical-alignment: center; }
+    Fader {
+        horizontal-stretch: 1;
+        min-width: 80px;
+        value: (root.ctl.value - root.ctl.minimum) / max(1, root.ctl.maximum - root.ctl.minimum);
+        text: root.ctl.value + root.ctl.unit;
+        hue: T.accent;
+        moved(v) => { root.edited(round(root.ctl.minimum + v * (root.ctl.maximum - root.ctl.minimum))); }
+    }
+}
+
 export component PcFxPage inherits VerticalLayout {
     /// the PC engine runs (the page still edits settings when it does not)
     in property <bool> engine;
     in property <[PcCard]> cards;
+    in property <[RackRow]> rows;
+    in property <[AssetRow]> assets;
+    callback asset(string, int, string);
+    in property <string> tone;
+    in property <bool> dirty;
+    in property <bool> unsupported;
+    in property <bool> can-undo;
+    in property <bool> can-redo;
+    callback action(string, int, int);
+    callback save;
+    in-out property <bool> studio: false;
+    property <int> moving: -1;
+    property <int> destination: -1;
+    property <length> row-height: 100px;
+    property <length> row-spacing: 10px;
     in property <int> bpm;
     callback toggled(int);
     callback set(int, int, float);
@@ -235,33 +291,179 @@ export component PcFxPage inherits VerticalLayout {
         VerticalLayout {
             spacing: 2px;
             Text {
-                text: "PC FX";
+                text: root.studio ? "Studio rack" : "PC FX";
                 color: T.text;
                 font-family: T.display;
                 font-size: 24px;
                 font-weight: 700;
             }
             Text {
-                text: root.engine
+                text: root.studio ? "Pre amp blocks play first, then the amp, then Post amp. Drag the numbered handles to reorder."
+                    : root.engine
                     ? "Effects the amp can't do, after the patch's chain. Rhythm follows the practice tempo (" + root.bpm + " BPM)."
                     : "Start the PC engine to hear these. Settings are kept.";
                 color: T.text-3;
                 font-size: 12px;
             }
         }
+        Rectangle { horizontal-stretch: 1; }
+        Btn { text: "Global FX"; active: !root.studio; clicked => { root.studio = false; } }
+        Btn { text: "Studio rack (" + root.rows.length + ")"; active: root.studio; clicked => { root.studio = true; } }
     }
-    for row in 2: HorizontalLayout {
+    if root.studio: VerticalLayout {
+        spacing: root.row-spacing;
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: root.unsupported ? "Unsupported rack · original data preserved"
+                    : root.tone == "" ? "Load a preset to start" : root.tone + (root.dirty ? "  •" : "");
+                color: T.text;
+                font-size: 16px;
+                font-weight: 700;
+                overflow: elide;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            Btn { text: "Undo"; enabled: root.can-undo; clicked => { root.action("undo",0,0); } }
+            Btn { text: "Redo"; enabled: root.can-redo; clicked => { root.action("redo",0,0); } }
+            Btn { text: "Save preset"; primary: true; enabled: root.dirty; clicked => { root.save(); } }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: start;
+            for title[n] in ["Delay", "Drive", "Compressor", "EQ", "Modulation", "Reverb"]: Btn {
+                text: "+ " + title;
+                compact: true;
+                enabled: !root.unsupported && root.tone != "" && root.rows.length < 4;
+                clicked => { root.action("add",0,n); }
+            }
+        }
+        for f[k] in root.assets: HorizontalLayout {
+            spacing: 8px;
+            Text { width: 130px; text: f.title; color: T.text-2; font-size: 12px; vertical-alignment: center; }
+            Text {
+                text: f.missing ? "Missing: " + f.name : f.name;
+                color: f.missing ? T.accent : f.pinned ? T.text : T.text-3;
+                font-size: 12px;
+                overflow: elide;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            if f.missing: HorizontalLayout {
+                spacing: 8px;
+                Rectangle {
+                    width: 260px;
+                    border-width: 1px;
+                    border-color: T.line;
+                    border-radius: T.r;
+                    path := TextInput {
+                        x: 8px;
+                        width: parent.width - 16px;
+                        color: T.text;
+                        font-size: 12px;
+                        single-line: true;
+                        vertical-alignment: center;
+                        accepted => { root.asset("locate", k, self.text); }
+                    }
+                    if path.text == "": Text { x: 8px; text: "Paste the file path"; color: T.text-3; font-size: 12px; vertical-alignment: center; }
+                }
+                Btn { compact: true; width: self.preferred-width; text: "Locate"; clicked => { root.asset("locate", k, path.text); } }
+            }
+            Btn { compact: true; text: "Pin current"; enabled: f.can-pin && !root.unsupported; clicked => { root.asset("pin", k, ""); } }
+            Btn { compact: true; text: "Unpin"; enabled: f.pinned; clicked => { root.asset("unpin", k, ""); } }
+        }
+        for d[i] in root.rows: Rectangle {
+            height: root.row-height;
+            background: root.moving == i ? T.panel-hi : T.panel;
+            border-radius: T.r-card;
+            border-width: 1px;
+            border-color: root.moving == i ? T.accent : T.line;
+            if root.destination == i && root.moving >= 0 && root.moving != i: Rectangle {
+                height: 3px;
+                y: root.moving < i ? parent.height + 3px : -6px;
+                background: T.accent;
+                border-radius: 2px;
+            }
+            VerticalLayout {
+                padding: 14px;
+                spacing: 10px;
+                HorizontalLayout {
+                    spacing: 6px;
+                    Rectangle {
+                        width: 52px;
+                        border-radius: T.r;
+                        background: grip.has-hover ? T.hover : transparent;
+                        Text {
+                            text: "⠿  0" + (i+1);
+                            color: grip.has-hover || root.moving == i ? T.accent : T.text-2;
+                            font-family: T.mono;
+                            vertical-alignment: center;
+                            horizontal-alignment: center;
+                        }
+                        grip := TouchArea {
+                            mouse-cursor: ns-resize;
+                            property <length> start;
+                            pointer-event(e) => {
+                                if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                                    self.start = self.mouse-y;
+                                    root.moving = i;
+                                    root.destination = i;
+                                }
+                                if e.kind == PointerEventKind.up && e.button == PointerEventButton.left && root.moving == i {
+                                    root.moving = -1;
+                                    if root.destination != i { root.action("move",i,root.destination); }
+                                }
+                                if e.kind == PointerEventKind.cancel { root.moving = -1; }
+                            }
+                            moved => {
+                                if self.pressed && root.moving == i {
+                                    root.destination = clamp(i + round((self.mouse-y - self.start) / (root.row-height + root.row-spacing)),0,root.rows.length - 1);
+                                }
+                            }
+                        }
+                    }
+                    Btn { compact: true; active: d.enabled; text: d.enabled ? "On" : "Bypass"; clicked => { root.action("bypass",i,0); } }
+                    Btn { compact: true; active: d.pre; text: d.pre ? "Pre amp" : "Post amp"; clicked => { root.action("position",i,0); } }
+                    Btn { compact: true; enabled: d.variants; text: "‹"; clicked => { root.action("model",i,-1); } }
+                    Text { width: 120px; text: d.label; color: T.text; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                    Btn { compact: true; enabled: d.variants; text: "›"; clicked => { root.action("model",i,1); } }
+                    Rectangle { horizontal-stretch: 1; }
+                    Btn { compact: true; text: "↑"; enabled: i > 0 && root.rows[i - 1].pre == d.pre; clicked => { root.action("up",i,0); } }
+                    Btn { compact: true; text: "↓"; enabled: i+1 < root.rows.length && root.rows[i + 1].pre == d.pre; clicked => { root.action("down",i,0); } }
+                    Btn { compact: true; text: "Duplicate"; enabled: root.rows.length < 4; clicked => { root.action("copy",i,0); } }
+                    Btn { compact: true; text: "Remove"; clicked => { root.action("remove",i,0); } }
+                }
+                HorizontalLayout {
+                    spacing: 22px;
+                    RackSlider { ctl: d.a; edited(v) => { root.action("a",i,v); } }
+                    RackSlider { ctl: d.b; edited(v) => { root.action("b",i,v); } }
+                    RackSlider { ctl: d.c; edited(v) => { root.action("c",i,v); } }
+                }
+            }
+        }
+        if root.rows.length == 0 && root.tone != "" && !root.unsupported: Text {
+            text: "Add an effect above. Use the arrows beside its name to try another model.";
+            color: T.text-2;
+            horizontal-alignment: center;
+            height: 100px;
+        }
+        Rectangle { vertical-stretch: 1; }
+    }
+    if !root.studio: VerticalLayout {
         spacing: 12px;
-        vertical-stretch: 1;
-        for col in 3: Card {
-            // equal preferred widths: the three cards share the row evenly
-            preferred-width: 300px;
-            min-width: 200px;
-            horizontal-stretch: 1;
-            card: root.cards[row * 3 + col];
-            engine: root.engine;
-            toggled => { root.toggled(row * 3 + col); }
-            set(ci, v) => { root.set(row * 3 + col, ci, v); }
+        for row in 2: HorizontalLayout {
+            spacing: 12px;
+            vertical-stretch: 1;
+            for col in 3: Card {
+                // equal preferred widths: the three cards share the row evenly
+                preferred-width: 300px;
+                min-width: 200px;
+                horizontal-stretch: 1;
+                card: root.cards[row * 3 + col];
+                engine: root.engine;
+                toggled => { root.toggled(row * 3 + col); }
+                set(ci, v) => { root.set(row * 3 + col, ci, v); }
+            }
         }
     }
 }

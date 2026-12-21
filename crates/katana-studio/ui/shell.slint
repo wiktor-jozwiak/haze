@@ -71,6 +71,7 @@ export component SubTab inherits Rectangle {
 export component TopBar inherits Rectangle {
     in property <int> area;
     in property <bool> compact;
+    in property <bool> narrow;
     in property <string> library-count;
     // what is loaded (shown here on every area but PLAY, whose header already says it)
     in property <bool> has-selection;
@@ -103,9 +104,9 @@ export component TopBar inherits Rectangle {
     Rectangle { y: parent.height - 1px; height: 1px; background: T.line; }
 
     HorizontalLayout {
-        padding-left: root.compact ? 14px : 20px;
-        padding-right: root.compact ? 14px : 20px;
-        spacing: root.compact ? 10px : 16px;
+        padding-left: root.narrow ? 8px : root.compact ? 14px : 20px;
+        padding-right: root.narrow ? 8px : root.compact ? 14px : 20px;
+        spacing: root.narrow ? 6px : root.compact ? 10px : 16px;
 
         // ------------------------------------------------ areas
         VerticalLayout { alignment: center; BrandPlate { compact: root.compact; } }
@@ -115,14 +116,14 @@ export component TopBar inherits Rectangle {
             HorizontalLayout {
                 spacing: 4px;
                 SubTab {
-                    pad: root.compact ? 11px : 16px;
+                    pad: root.narrow ? 8px : root.compact ? 11px : 16px;
                     icon: "M3 12 H6 L9 4 L13 20 L16 8 L18 12 H21";
                     text: "Play";
                     active: root.area == 0;
                     clicked => { root.area-picked(0); }
                 }
                 SubTab {
-                    pad: root.compact ? 11px : 16px;
+                    pad: root.narrow ? 8px : root.compact ? 11px : 16px;
                     icon: Icons.library;
                     text: "Library";
                     badge: root.library-count;
@@ -130,7 +131,7 @@ export component TopBar inherits Rectangle {
                     clicked => { root.area-picked(1); }
                 }
                 SubTab {
-                    pad: root.compact ? 11px : 16px;
+                    pad: root.narrow ? 8px : root.compact ? 11px : 16px;
                     icon: "M5 20 L10 4 H14 L19 20 Z M8 14 H16 M12 14 L19 5";
                     text: "Practice";
                     active: root.area == 2;
@@ -329,8 +330,8 @@ export component TopBar inherits Rectangle {
             }
         }
 
-        // ------------------------------------------------ meters (PC engine only) + help / settings
-        if !root.hw-mode: VerticalLayout {
+        // Keep the settings button reachable when a zoomed-in PC toolbar runs out of room.
+        if !root.hw-mode && !root.narrow: VerticalLayout {
             alignment: center;
             horizontal-stretch: 0;
             HorizontalLayout {

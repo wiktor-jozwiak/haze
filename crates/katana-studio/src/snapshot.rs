@@ -61,6 +61,9 @@ pub fn render(
     if let Some(p) = std::env::var("HAZE_PAGE").ok().and_then(|v| v.parse().ok()) {
         ui.invoke_page_picked(p);
     }
+    if std::env::var_os("HAZE_RACK").is_some() {
+        ui.set_show_rack(true);
+    }
     // HAZE_FAKE_TUNER=1: tuner page with a reading (A string 3.4 cents flat, low E tuned)
     if std::env::var_os("HAZE_FAKE_TUNER").is_some() {
         ui.set_audio_running(true);

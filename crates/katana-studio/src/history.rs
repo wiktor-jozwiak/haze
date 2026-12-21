@@ -32,6 +32,11 @@ impl<T: Clone + PartialEq> History<T> {
         self.last = None;
     }
 
+    /// Keep a discrete action or a saved state separate from nearby knob sweeps.
+    pub fn end_gesture(&mut self) {
+        self.last = None;
+    }
+
     /// Record `cur` after an edit. No-op when nothing changed.
     pub fn commit(&mut self, cur: &T, now: Instant) {
         if *cur == self.base {

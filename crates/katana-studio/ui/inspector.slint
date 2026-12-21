@@ -452,6 +452,7 @@ component AmpTypeBand inherits Rectangle {
     callback variation-toggled(bool);
     callback dsp-voicing-picked(int);
     callback model-request(length, length);
+    property <bool> compact: self.width < 1080px;
     property <bool> off-panel: family < 0 && dsp-voicing < 0;
 
     // label, Katana family index (-1 = PC DSP engine only), PC engine voicing index
@@ -461,7 +462,7 @@ component AmpTypeBand inherits Rectangle {
     ];
 
     HorizontalLayout {
-        spacing: 16px;
+        spacing: root.compact ? 8px : 16px;
         Rectangle {
             horizontal-stretch: 1;
             border-radius: 9px;
@@ -475,14 +476,14 @@ component AmpTypeBand inherits Rectangle {
                     property <bool> current: root.dsp-voicing >= 0 ? v.d == root.dsp-voicing : v.f >= 0 && v.f == root.family;
                     property <bool> available: v.f >= 0 || !T.hw;
                     horizontal-stretch: 1;
-                    min-width: 106px;
+                    min-width: root.compact ? 56px : 106px;
                     border-radius: 6px;
                     background: current ? @linear-gradient(180deg, #f8e9d1, #d6bd9c)
                         : select.has-hover ? T.fill-hover : transparent;
                     HorizontalLayout {
                         alignment: center;
-                        spacing: 8px;
-                        if v.f >= 0 || !T.hw: VerticalLayout {
+                        spacing: root.compact ? 4px : 8px;
+                        if !root.compact && available: VerticalLayout {
                             alignment: center;
                             Rectangle {
                                 width: 18px;
@@ -504,7 +505,7 @@ component AmpTypeBand inherits Rectangle {
                             font-weight: current ? 800 : 600;
                             vertical-alignment: center;
                         }
-                        if !available: VerticalLayout {
+                        if !root.compact && !available: VerticalLayout {
                             alignment: center;
                             Rectangle {
                                 width: 24px;
@@ -531,7 +532,7 @@ component AmpTypeBand inherits Rectangle {
             }
         }
         Rectangle {
-            width: 122px;
+            width: root.compact ? 96px : 122px;
             property <bool> available: root.family >= 0 && root.dsp-voicing < 0;
             property <bool> checked: available && root.variation;
             HorizontalLayout {
@@ -570,7 +571,7 @@ component AmpTypeBand inherits Rectangle {
             }
         }
         Rectangle {
-            width: 160px;
+            width: root.compact ? 124px : 160px;
             border-radius: T.r;
             background: models.has-hover ? T.fill-hover : T.fill;
             border-width: 1px;

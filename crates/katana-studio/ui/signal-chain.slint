@@ -1,7 +1,7 @@
 // The signal chain: caption row (order name, hover help), the pedalboard tray with its IN/OUT
 // terminals, cables, pedals, and the drag-to-reorder gap arithmetic.
 import { T } from "theme.slint";
-import { Icon, Icons } from "widgets.slint";
+import { Btn, Icon, Icons } from "widgets.slint";
 import { Menu } from "parts.slint";
 import { PedalView, ChainNode, Wire, Pedal } from "rig.slint";
 import { ChainOpt } from "types.slint";
@@ -12,6 +12,8 @@ export component SignalChain inherits VerticalLayout {
     in property <bool> insp-open;
     in property <[bool]> drop-ok;
     in property <string> ed-chain-name;
+    in property <bool> eq-post;
+    callback eq-position(bool);
     /// the preset is the one playing on the amp: the cables run hot
     in property <bool> ed-live;
     in property <[ChainOpt]> chain-presets;
@@ -154,8 +156,32 @@ export component SignalChain inherits VerticalLayout {
                 }
             }
         }
+        if !T.hw: HorizontalLayout {
+            spacing: 4px;
+            Text {
+                text: "EQ";
+                color: T.text-2;
+                font-size: 12px;
+                vertical-alignment: center;
+            }
+            Btn {
+                compact: true;
+                text: "Pre";
+                tip: "Shape the input before the amp";
+                active: !root.eq-post;
+                clicked => { root.eq-position(false); }
+            }
+            Btn {
+                compact: true;
+                text: "Post";
+                tip: "Shape the sound after the amp and cabinet";
+                active: root.eq-post;
+                clicked => { root.eq-position(true); }
+            }
+        }
         Text {
             horizontal-stretch: 1;
+            overflow: elide;
             horizontal-alignment: right;
             vertical-alignment: center;
             font-size: 13px;

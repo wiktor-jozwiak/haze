@@ -6,7 +6,7 @@ use crate::snapshot::Offscreen;
 use crate::MainWindow;
 use katana_core::Library;
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
-use slint::Model;
+use slint::{ComponentHandle, Model, PhysicalSize};
 
 fn names(ui: &MainWindow) -> Vec<String> {
     ui.get_tones().iter().map(|t| t.name.to_string()).collect()
@@ -54,6 +54,27 @@ fn ui_flows() {
         "using a rig twice does not duplicate it"
     );
 
+    // ---- Appearance applies immediately and persists with the library.
+    let booster = pedal(&ui, "Booster") as usize;
+    let finish = || ui.get_pedals().row_data(booster).unwrap().finish;
+    assert_eq!(finish(), crate::PedalFinish::Standard);
+    ui.invoke_gear_pedals_picked(true);
+    assert_eq!(finish(), crate::PedalFinish::Screamer);
+    let prefs = std::fs::read_to_string(root.join("ui.conf")).unwrap();
+    assert!(prefs.lines().any(|line| line == "pedals=gear"));
+    ui.invoke_gear_pedals_picked(false);
+    assert_eq!(finish(), crate::PedalFinish::Standard);
+
+    slint::platform::update_timers_and_animations();
+    for scale in [125, 150, 100] {
+        ui.invoke_ui_scale_picked(scale);
+        assert_eq!(ui.get_ui_scale(), scale);
+        assert_eq!(ui.window().scale_factor(), scale as f32 / 100.0);
+        assert_eq!(ui.window().size(), PhysicalSize::new(1600, 1000));
+    }
+    let prefs = std::fs::read_to_string(root.join("ui.conf")).unwrap();
+    assert!(prefs.lines().any(|line| line == "scale=100"));
+
     // ---- library: name sort, prev/next wraps
     ui.invoke_page_picked(1);
     ui.invoke_sort_picked(0);
@@ -67,6 +88,126 @@ fn ui_flows() {
     );
     ui.invoke_tone_step(-1);
     assert_eq!(ui.get_ed_name(), "Glass Clean");
+
+    // PC EQ placement uses the same patch, history and library as a pedal drag.
+    let hw = ui.get_hw_mode();
+    let post = ui.get_eq_post();
+    ui.invoke_mode_picked(true);
+    ui.invoke_eq_position(!post);
+    assert!(!ui.get_ed_dirty());
+    ui.invoke_mode_picked(false);
+    ui.invoke_eq_position(!post);
+    assert_eq!(ui.get_eq_post(), !post);
+    assert!(ui.get_ed_dirty());
+    ui.invoke_undo();
+    assert_eq!(ui.get_eq_post(), post);
+    ui.invoke_redo();
+    assert_eq!(ui.get_eq_post(), !post);
+    ui.invoke_save();
+    ui.invoke_tone_clicked(0);
+    ui.invoke_tone_clicked(2);
+    assert_eq!(ui.get_eq_post(), !post);
+    ui.invoke_eq_position(post);
+    ui.invoke_save();
+    // Independent instances, persistent order, local undo and disk round trip.
+    ui.invoke_page_picked(5);
+    ui.set_show_rack(true);
+    let rack = |op: &str, i, v| ui.invoke_rack_action(op.into(), i, v);
+    let delay = |i| ui.get_rack_rows().row_data(i).unwrap();
+    let time = |i| delay(i).a.value;
+    rack("add", 0, 0);
+    rack("copy", 0, 0);
+    rack("a", 1, 640);
+    rack("model", 1, 1);
+    rack("up", 1, 0);
+    assert_eq!((time(0), time(1)), (640, 375));
+    assert_eq!(delay(0).label, "Pan");
+    rack("remove", 1, 0);
+    rack("undo", 0, 0);
+    assert_eq!(ui.get_rack_rows().row_count(), 2);
+    assert!(ui.get_ed_dirty());
+    ui.invoke_save();
+    let disk = Library::open(&root).unwrap();
+    let tone = disk.tones.iter().find(|t| t.name == "Glass Clean").unwrap();
+    let doc = tone.studio.as_ref().unwrap();
+    assert_eq!(doc["blocks"][0]["values"][0], 640);
+    assert_ne!(doc["blocks"][0]["id"], doc["blocks"][1]["id"]);
+    ui.invoke_tone_clicked(0);
+    assert_eq!(ui.get_rack_rows().row_count(), 0);
+    ui.invoke_tone_clicked(2);
+    assert_eq!(time(0), 640);
+    rack("add", 0, 3);
+    rack("a", 2, -8);
+    rack("add", 0, 5);
+    // Drag the third row by its handle, across both earlier effects.
+    {
+        use slint::platform::{PointerEventButton, WindowEvent};
+        slint::platform::update_timers_and_animations();
+        window.draw_if_needed(|_| {});
+        let start = slint::LogicalPosition::new(54.0, 583.0);
+        let end = slint::LogicalPosition::new(54.0, 363.0);
+        window.dispatch_event(WindowEvent::PointerMoved { position: start });
+        window.dispatch_event(WindowEvent::PointerPressed {
+            position: start,
+            button: PointerEventButton::Left,
+        });
+        window.dispatch_event(WindowEvent::PointerMoved { position: end });
+        window.dispatch_event(WindowEvent::PointerReleased {
+            position: end,
+            button: PointerEventButton::Left,
+        });
+    }
+    assert_eq!(delay(0).label, "3-band EQ");
+    assert_eq!(time(0), -8);
+    assert_eq!(delay(3).label, "Room");
+    rack("undo", 0, 0);
+    assert_eq!(time(0), 640);
+    // A preset keeps a lost file's name until the user points at it again.
+    let asset = |op: &str, path: &str| ui.invoke_asset_action(op.into(), 1, path.into());
+    let cab = || ui.get_rack_assets().row_data(1).unwrap();
+    let wav = root.join("elsewhere.wav");
+    std::fs::write(&wav, b"RIFF").unwrap();
+    asset("locate", &wav.to_string_lossy());
+    assert!(cab().pinned && !cab().missing);
+    ui.invoke_save();
+    std::fs::remove_file(&wav).unwrap();
+    ui.invoke_tone_clicked(0);
+    assert!(!cab().pinned);
+    ui.invoke_tone_clicked(2);
+    assert!(cab().pinned && cab().missing);
+    asset("locate", "/nonexistent.wav");
+    assert!(cab().missing);
+    asset("unpin", "");
+    assert!(!cab().pinned && ui.get_ed_dirty());
+    ui.invoke_revert();
+    assert!(cab().pinned && !ui.get_ed_dirty());
+    asset("unpin", "");
+    ui.invoke_save();
+    rack("remove", 3, 0);
+    rack("remove", 2, 0);
+    rack("remove", 0, 0);
+    rack("remove", 0, 0);
+    ui.invoke_save();
+    // Moving a block in front of the amp lists it first; a new drive starts there.
+    rack("add", 0, 0);
+    rack("add", 0, 3);
+    rack("position", 1, 0);
+    assert_eq!(delay(0).label, "3-band EQ");
+    assert!(delay(0).pre && !delay(1).pre);
+    rack("down", 0, 0);
+    assert_eq!(delay(0).label, "3-band EQ");
+    rack("add", 0, 1);
+    assert!(delay(1).pre && !delay(2).pre);
+    ui.invoke_save();
+    let disk = Library::open(&root).unwrap();
+    let tone = disk.tones.iter().find(|t| t.name == "Glass Clean").unwrap();
+    assert_eq!(tone.studio.as_ref().unwrap()["blocks"][0]["pre"], true);
+    for _ in 0..3 {
+        rack("remove", 0, 0);
+    }
+    ui.invoke_save();
+    ui.invoke_page_picked(0);
+    ui.invoke_mode_picked(hw);
 
     // ---- pedal knob + undo / redo
     let amp = pedal(&ui, "Amp");
