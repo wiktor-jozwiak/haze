@@ -1,9 +1,10 @@
 //! TONE3000 cabinet IRs and NAM amp captures, through TONE3000's own picker ("Select flow",
 //! OAuth 2.0 + PKCE S256).
 //!
-//! Amps: `format=nam&gears=amp_amp-cab&architecture=1`. Haze plays the classic ("A1") WaveNet
-//! and LSTM captures (`haze_dsp::nam`); TONE3000's default "A2" architecture is not published
-//! as a spec, so only A1 files are asked for.
+//! Amps: `format=nam&gears=amp_amp-cab&architecture=2`. Haze plays A2 captures (a
+//! SlimmableContainer, played by its largest submodel) as well as A1 WaveNet and LSTM
+//! (`haze_dsp::nam`). The API takes one architecture, so the picker shows only tones with at
+//! least one A2 model, and the model list asks for A2 too.
 //!
 //! One click: the system browser opens TONE3000's IR browser (`format=ir`); the user signs in
 //! there and picks a tone; TONE3000 redirects to a loopback listener here with a code and the
@@ -218,7 +219,7 @@ pub fn authorize_url(client_id: &str, challenge: &str, state: &str, kind: Kind) 
         Kind::Nam => p.extend([
             ("format", "nam"),
             ("gears", "amp_amp-cab"),
-            ("architecture", "1"),
+            ("architecture", "2"),
         ]),
     }
     let q: Vec<String> = p.iter().map(|(k, v)| format!("{k}={}", enc(v))).collect();
@@ -505,25 +506,22 @@ pub fn pick(
             credit.title, tone["format"]
         ));
     }
-    // amps: classic (A1) models only, the architecture Haze can play
-    let arch = if kind == Kind::Nam {
-        "&architecture=1"
+    // amps: the picker only offers tones with A2 models, so ask for exactly those
+    let q = if kind == Kind::Nam {
+        "&architecture=2"
     } else {
         ""
     };
     let models = get_json(
         &a,
-        &format!("{API}/models?tone_id={tone_id}&page_size=300{arch}"),
+        &format!("{API}/models?tone_id={tone_id}&page_size=300{q}"),
         &token,
     )?;
     let list = models["data"].as_array().cloned().unwrap_or_default();
     if list.is_empty() {
         return Err(match kind {
             Kind::Ir => format!("“{}” has no files", credit.title),
-            Kind::Nam => format!(
-                "“{}” has no classic (A1) NAM models; Haze plays A1 WaveNet and LSTM captures",
-                credit.title
-            ),
+            Kind::Nam => format!("“{}” has no NAM A2 models", credit.title),
         });
     }
     let mut files = vec![];
@@ -584,7 +582,7 @@ mod tests {
     fn authorize_url_is_encoded() {
         let n = authorize_url("pk_1", "abc", "s", Kind::Nam);
         assert!(
-            n.contains("format=nam&gears=amp_amp-cab&architecture=1") && !n.contains("format=ir")
+            n.contains("format=nam&gears=amp_amp-cab&architecture=2") && !n.contains("format=ir")
         );
         let u = authorize_url("pk_1", "abc", "s/t", Kind::Ir);
         assert!(u.starts_with("https://www.tone3000.com/api/v1/oauth/authorize?client_id=pk_1&"));

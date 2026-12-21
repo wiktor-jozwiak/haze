@@ -3237,7 +3237,7 @@ impl App {
         let ui = self.ui();
         ui.set_ir_lib_summary(s(format!("{n_packs} packs · {n_files} files")));
         ui.set_ir_lib_empty(s(if ext == "nam" {
-            "No amp captures yet. Get one from TONE3000 (button above), or copy .nam files (NAM WaveNet A1 or LSTM) into the folder below."
+            "No amp captures yet. Get one from TONE3000 (button above), or copy .nam files (NAM A2, A1 WaveNet or LSTM) into the folder below."
         } else {
             "No IRs yet. Get a pack from TONE3000 (button above), or paste a folder of .wav IRs into the IR field of the Practice page."
         }));
@@ -5336,13 +5336,20 @@ fn bind(ui: &MainWindow) {
                 }
                 // interfaces have two inputs and the other one often holds a microphone:
                 // ask which one is the guitar (the picker closes after this callback)
+                let katana = d.as_ref().is_some_and(|d| haze_dsp::engine::is_katana(&d.id));
                 if d.is_some_and(|d| d.id != "default") {
-                    Timer::single_shot(Duration::ZERO, || with_app(|a| {
+                    Timer::single_shot(Duration::ZERO, move || with_app(|a| {
                         let cur = a.audio_cfg.channel.map_or(0, |c| c as i32 + 1);
+                        // a KATANA's inputs 1/2 are the amp's processed sound: auto uses its dry input 3
+                        let (auto, auto_on) = if katana {
+                            ("Auto: dry guitar (KATANA input 3)", "Auto: dry guitar (KATANA input 3)  ✓")
+                        } else {
+                            ("Auto: louder input  (never with a mic on the other input)", "Auto: louder input  ✓  (never with a mic on the other input)")
+                        };
                         let opts = vec![
                             Opt { value: 1, label: s(if cur == 1 { "Input 1  ✓" } else { "Input 1" }) },
                             Opt { value: 2, label: s(if cur == 2 { "Input 2  ✓" } else { "Input 2" }) },
-                            Opt { value: 0, label: s(if cur == 0 { "Auto: louder input  ✓  (never with a mic on the other input)" } else { "Auto: louder input  (never with a mic on the other input)" }) },
+                            Opt { value: 0, label: s(if cur == 0 { auto_on } else { auto }) },
                         ];
                         a.popup = Some(Popup::AudioCh);
                         let ui = a.ui();
@@ -5359,15 +5366,17 @@ fn bind(ui: &MainWindow) {
                 a.tu.push_settings(&a.ui());
             }
             Some(Popup::AudioCh) => {
+                let katana = a.audio_cfg.input.as_deref().is_some_and(haze_dsp::engine::is_katana);
                 a.audio_cfg.channel = (v > 0).then(|| v as usize - 1);
                 save_audio_cfg(a.lib.root(), &a.audio_cfg);
                 a.ui().set_audio_input(s(input_label(a.audio_cfg.input.as_deref(), a.audio_cfg.channel)));
                 a.toast(
                     match a.audio_cfg.channel {
                         Some(c) => format!("Guitar on input {}: the other input is ignored", c + 1),
+                        None if katana => "Auto input: the KATANA's dry guitar (input 3)".into(),
                         None => "Auto input: follows the louder input (a mic there will feed back)".into(),
                     },
-                    a.audio_cfg.channel.is_none(),
+                    a.audio_cfg.channel.is_none() && !katana,
                 );
                 if a.engine.is_some() {
                     a.start_engine();

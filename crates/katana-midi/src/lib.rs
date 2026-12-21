@@ -81,17 +81,105 @@ pub struct Device {
     tx: Sender<Msg>,
 }
 
+/// The sending half of an open amp connection. With [`Link`], the seam for tests and other transports.
+pub trait Transport: Send {
+    /// Send one complete MIDI message (a SysEx message, F0 .. F7).
+    fn send(&mut self, msg: &[u8]) -> Result<(), String>;
+}
+
+/// The seam for tests and other transports: the way in for incoming MIDI. A [`Link`] hands every message the amp sends to [`Incoming::deliver`].
+#[derive(Clone)]
+pub struct Incoming(Sender<Msg>);
+
+impl Incoming {
+    /// Pass one complete incoming MIDI message to the device actor.
+    pub fn deliver(&self, msg: &[u8]) {
+        let _ = self.0.send(Msg::Midi(msg.to_vec()));
+    }
+}
+
+/// Part of the seam for tests and other transports. An open connection to a KATANA: the port's name and the way to send to it.
+pub struct Opened {
+    pub port: String,
+    pub transport: Box<dyn Transport>,
+}
+
+/// The seam for tests and other transports: finds and opens the amp's MIDI port. [`Link::open`] runs on every connect and every hotplug
+/// re-scan, so it must work more than once.
+pub trait Link: Send {
+    /// `Ok(None)` means no KATANA was found.
+    fn open(&mut self, incoming: Incoming) -> Result<Option<Opened>, String>;
+}
+
+/// The real MIDI ports, through `midir`.
+struct MidirLink;
+
+struct MidirTransport {
+    out: MidiOutputConnection,
+    _inp: MidiInputConnection<()>,
+}
+
+impl Transport for MidirTransport {
+    fn send(&mut self, msg: &[u8]) -> Result<(), String> {
+        self.out.send(msg).map_err(|e| e.to_string())
+    }
+}
+
+impl Link for MidirLink {
+    fn open(&mut self, incoming: Incoming) -> Result<Option<Opened>, String> {
+        let mut inp = MidiInput::new("katana-studio").map_err(|e| e.to_string())?;
+        inp.ignore(Ignore::None);
+        let out = MidiOutput::new("katana-studio").map_err(|e| e.to_string())?;
+        let pick = |name: String| name.to_uppercase().contains("KATANA");
+        let in_port = inp
+            .ports()
+            .into_iter()
+            .find(|p| inp.port_name(p).map(pick).unwrap_or(false));
+        let out_port = out
+            .ports()
+            .into_iter()
+            .find(|p| out.port_name(p).map(pick).unwrap_or(false));
+        let (Some(ip), Some(op)) = (in_port, out_port) else {
+            return Ok(None);
+        };
+        let port = out.port_name(&op).unwrap_or_default();
+        let _inp = inp
+            .connect(
+                &ip,
+                "katana-studio-in",
+                move |_, m, _| incoming.deliver(m),
+                (),
+            )
+            .map_err(|e| e.to_string())?;
+        let out = out
+            .connect(&op, "katana-studio-out")
+            .map_err(|e| e.to_string())?;
+        Ok(Some(Opened {
+            port,
+            transport: Box::new(MidirTransport { out, _inp }),
+        }))
+    }
+}
+
 impl Device {
     pub fn spawn(emit: impl Fn(Event) + Send + 'static) -> Device {
+        let dev = Device::spawn_with(Box::new(MidirLink), emit);
+        watch_hotplug(dev.tx.clone());
+        dev
+    }
+
+    /// Like [`Device::spawn`] with a custom [`Link`] and no hotplug watcher: the seam for tests and
+    /// other transports.
+    pub fn spawn_with(link: Box<dyn Link>, emit: impl Fn(Event) + Send + 'static) -> Device {
         let (tx, rx) = channel();
         let tx2 = tx.clone();
-        watch_hotplug(tx.clone());
         thread::Builder::new()
             .name("katana-midi".into())
             .spawn(move || {
                 Actor {
                     rx,
                     tx: tx2,
+                    link,
                     emit: Box::new(emit),
                     conn: None,
                     pending: VecDeque::new(),
@@ -109,8 +197,7 @@ impl Device {
 }
 
 struct Conn {
-    out: MidiOutputConnection,
-    _inp: MidiInputConnection<()>,
+    out: Box<dyn Transport>,
     dev: u8,
     model: Model,
 }
@@ -148,6 +235,7 @@ mod quiet_tests {
 struct Actor {
     rx: Receiver<Msg>,
     tx: Sender<Msg>,
+    link: Box<dyn Link>,
     emit: Box<dyn Fn(Event) + Send>,
     conn: Option<Conn>,
     pending: VecDeque<Cmd>,
@@ -339,7 +427,7 @@ impl Actor {
         };
         if let Err(e) = c.out.send(m) {
             self.conn = None;
-            (self.emit)(Event::Disconnected(e.to_string()));
+            (self.emit)(Event::Disconnected(e.clone()));
             return Err(format!("Connection lost: {e}"));
         }
         Ok(())
@@ -462,42 +550,14 @@ impl Actor {
     /// `quiet`: do not report "not found" (hotplug of an unrelated device).
     fn connect(&mut self, quiet: bool) -> Result<(), String> {
         self.conn = None;
-        let mut inp = MidiInput::new("katana-studio").map_err(|e| e.to_string())?;
-        inp.ignore(Ignore::None);
-        let out = MidiOutput::new("katana-studio").map_err(|e| e.to_string())?;
-        let pick = |name: String| name.to_uppercase().contains("KATANA");
-        let in_port = inp
-            .ports()
-            .into_iter()
-            .find(|p| inp.port_name(p).map(pick).unwrap_or(false));
-        let out_port = out
-            .ports()
-            .into_iter()
-            .find(|p| out.port_name(p).map(pick).unwrap_or(false));
-        let (Some(ip), Some(op)) = (in_port, out_port) else {
+        let Some(Opened { port, transport }) = self.link.open(Incoming(self.tx.clone()))? else {
             if !quiet {
                 (self.emit)(Event::Disconnected("No Katana found on USB".into()));
             }
             return Ok(());
         };
-        let port_name = out.port_name(&op).unwrap_or_default();
-        let tx = self.tx.clone();
-        let _inp = inp
-            .connect(
-                &ip,
-                "katana-studio-in",
-                move |_, m, _| {
-                    let _ = tx.send(Msg::Midi(m.to_vec()));
-                },
-                (),
-            )
-            .map_err(|e| e.to_string())?;
-        let out = out
-            .connect(&op, "katana-studio-out")
-            .map_err(|e| e.to_string())?;
         self.conn = Some(Conn {
-            out,
-            _inp,
+            out: transport,
             dev: 0x10,
             model: Model::Mk2,
         });
@@ -519,7 +579,7 @@ impl Actor {
         // Editor mode: the amp reports knob turns and channel changes as DT1.
         self.dt1(sysex::EDITOR_COMMUNICATION_MODE, &[1])?;
         (self.emit)(Event::Connected {
-            port: port_name,
+            port,
             identity: id,
             model,
         });

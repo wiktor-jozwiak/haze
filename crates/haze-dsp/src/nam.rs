@@ -1,8 +1,8 @@
 //! Neural Amp Modeler captures (`.nam`) as the AMP stage, in plain Rust.
 //!
-//! A `.nam` file is JSON: `architecture` ("WaveNet" or "LSTM"), `config`, a flat `weights`
-//! array, `sample_rate`, `metadata`. The layout follows NeuralAmpModelerCore
-//! (sdatkinson/NeuralAmpModelerCore, `NAM/wavenet/model.cpp`, `NAM/lstm.cpp`, `NAM/dsp.cpp`):
+//! A `.nam` file is JSON: `architecture` ("WaveNet", "LSTM" or the A2 "SlimmableContainer"),
+//! `config`, a flat `weights` array, `sample_rate`, `metadata`. The layout follows
+//! NeuralAmpModelerCore (sdatkinson/NeuralAmpModelerCore, `NAM/wavenet/model.cpp`, `NAM/lstm.cpp`, `NAM/dsp.cpp`):
 //!
 //! * Conv1D weights are `[out][in][tap]` then the bias; tap `K-1` is the current sample, tap 0
 //!   lies `(K-1)·dilation` samples back. Conv1x1 weights are `[out][in]` then the bias.
@@ -17,7 +17,9 @@
 //!
 //! Supported: standard WaveNet ("A1": standard / lite / feather / nano), the generic WaveNet
 //! keys of the newer core (bottleneck, per-layer kernel sizes and activations, gating modes,
-//! head 1x1, head kernel) with groups = 1 and no FiLM / post-stack head / slimmable, and LSTM.
+//! head 1x1, head kernel) with groups = 1 and no FiLM / post-stack head, and LSTM. An A2
+//! SlimmableContainer file is played by its largest submodel; `slimmable` inside a WaveNet
+//! config is still refused.
 //! Anything else is refused with a reason, never guessed.
 //!
 //! Real time: everything is allocated in [`NamAmp::load`]; [`NamAmp::tick`] only reads and
@@ -435,23 +437,31 @@ impl WaveNet {
                 .into_iter()
                 .map(Act::parse)
                 .collect::<Result<_, _>>()?;
-            let second = if s["secondary_activation"].is_null() {
-                Act::Sigmoid
-            } else {
-                Act::parse(&s["secondary_activation"])?
-            };
-            let gates: Vec<Gate> = match &s["gating_mode"] {
-                Value::Null => vec![
-                    if s["gated"].as_bool().unwrap_or(false) {
-                        Gate::Gated(second)
+            let seconds: Vec<Act> = per_layer(&s["secondary_activation"], n)
+                .into_iter()
+                .map(|a| {
+                    if a.is_null() {
+                        Ok(Act::Sigmoid)
                     } else {
-                        Gate::None
-                    };
-                    n
-                ],
+                        Act::parse(a)
+                    }
+                })
+                .collect::<Result<_, _>>()?;
+            let gates: Vec<Gate> = match &s["gating_mode"] {
+                Value::Null => seconds
+                    .iter()
+                    .map(|&second| {
+                        if s["gated"].as_bool().unwrap_or(false) {
+                            Gate::Gated(second)
+                        } else {
+                            Gate::None
+                        }
+                    })
+                    .collect(),
                 g => per_layer(g, n)
                     .into_iter()
-                    .map(|m| match m.as_str().unwrap_or("none") {
+                    .zip(&seconds)
+                    .map(|(m, &second)| match m.as_str().unwrap_or("none") {
                         "gated" => Ok(Gate::Gated(second)),
                         "blended" => Ok(Gate::Blended(second)),
                         "none" => Ok(Gate::None),
@@ -803,13 +813,27 @@ pub struct NamModel {
     pub loudness: Option<f32>,
 }
 
+/// `metadata.gear_type` names a cabinet; `None` when the file has no gear_type.
+fn gear_full_rig(meta: &Value) -> Option<bool> {
+    meta["gear_type"]
+        .as_str()
+        .map(|g| g.contains("cab") || g == "full_rig")
+}
+
 impl NamModel {
     pub fn parse(json: &[u8]) -> Result<NamModel, String> {
         let v: Value = serde_json::from_slice(json).map_err(|e| format!(".nam: {e}"))?;
+        Self::from_value(&v)
+    }
+
+    fn from_value(v: &Value) -> Result<NamModel, String> {
         let arch = v["architecture"]
             .as_str()
             .ok_or(".nam: no architecture")?
             .to_string();
+        if arch == "SlimmableContainer" {
+            return Self::from_container(v);
+        }
         let weights: Vec<f32> = v["weights"]
             .as_array()
             .ok_or(".nam: no weights")?
@@ -822,8 +846,8 @@ impl NamModel {
             "LSTM" => Net::Lstm(Lstm::build(cfg, &weights)?),
             other => {
                 return Err(format!(
-                    ".nam architecture {other} is not supported (WaveNet, LSTM)"
-                ))
+                ".nam architecture {other} is not supported (WaveNet, LSTM, A2 SlimmableContainer)"
+            ))
             }
         };
         let sample_rate = v["sample_rate"]
@@ -831,9 +855,7 @@ impl NamModel {
             .filter(|r| *r > 0.0)
             .unwrap_or(48000.0) as f32;
         let meta = &v["metadata"];
-        let full_rig = meta["gear_type"]
-            .as_str()
-            .is_some_and(|g| g.contains("cab") || g == "full_rig");
+        let full_rig = gear_full_rig(meta).unwrap_or(false);
         let loudness = meta["loudness"].as_f64().map(|x| x as f32);
         let macs = match &net {
             Net::WaveNet(w) => w
@@ -863,6 +885,34 @@ impl NamModel {
             full_rig,
             loudness,
         })
+    }
+
+    /// A2 file: the submodel with the largest `max_value`, built like a plain `.nam`.
+    fn from_container(v: &Value) -> Result<NamModel, String> {
+        let sub = v["config"]["submodels"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .max_by(|a, b| {
+                let key = |s: &Value| s["max_value"].as_f64().unwrap_or(f64::NEG_INFINITY);
+                key(a).total_cmp(&key(b))
+            })
+            .ok_or(".nam SlimmableContainer has no submodels")?;
+        let inner = &sub["model"];
+        let mut m = Self::from_value(inner)?;
+        m.architecture = format!("{} A2", m.architecture);
+        if let Some(r) = v["sample_rate"].as_f64().filter(|r| *r > 0.0) {
+            if !inner["sample_rate"].as_f64().is_some_and(|r| r > 0.0) {
+                m.sample_rate = r as f32;
+            }
+        }
+        if m.loudness.is_none() {
+            m.loudness = v["metadata"]["loudness"].as_f64().map(|x| x as f32);
+        }
+        if let Some(r) = gear_full_rig(&v["metadata"]) {
+            m.full_rig = r;
+        }
+        Ok(m)
     }
 
     #[inline]
@@ -1171,6 +1221,148 @@ mod tests {
     fn nam(arch: &str, cfg: Value, w: Vec<f32>) -> NamModel {
         let j = serde_json::json!({"version": "0.5.4", "architecture": arch, "config": cfg, "weights": w, "sample_rate": 48000});
         NamModel::parse(j.to_string().as_bytes()).unwrap()
+    }
+
+    fn container(subs: &[(f64, String)], meta: Value) -> Vec<u8> {
+        let submodels: Vec<Value> = subs
+            .iter()
+            .map(|(mv, j)| {
+                let mut m: Value = serde_json::from_str(j).unwrap();
+                m["metadata"] = serde_json::json!({"loudness": -20.0 - mv});
+                serde_json::json!({"max_value": mv, "model": m})
+            })
+            .collect();
+        serde_json::json!({"version": "0.7.0", "architecture": "SlimmableContainer",
+            "config": {"submodels": submodels}, "weights": [], "sample_rate": 44100, "metadata": meta})
+        .to_string()
+        .into_bytes()
+    }
+
+    fn run(m: &mut NamModel) -> Vec<f32> {
+        (0..1500)
+            .map(|i| m.tick(0.3 * (i as f32 * 0.07).sin()))
+            .collect()
+    }
+
+    #[test]
+    fn slimmable_container_plays_the_largest_submodel() {
+        let small = synth_wavenet(4, 7);
+        let big = synth_wavenet(8, 9);
+        let meta = serde_json::json!({"gear_type": "full_rig", "loudness": -1.0});
+        let mut want = NamModel::parse(big.as_bytes()).unwrap();
+        let want = run(&mut want);
+        for order in [
+            vec![(0.5, small.clone()), (1.0, big.clone())],
+            vec![(1.0, big.clone()), (0.5, small.clone())],
+        ] {
+            let mut m = NamModel::parse(&container(&order, meta.clone())).unwrap();
+            assert_eq!(m.architecture, "WaveNet A2");
+            assert_eq!(m.sample_rate, 48000.0);
+            assert_eq!(run(&mut m), want);
+        }
+    }
+
+    #[test]
+    fn slimmable_container_metadata() {
+        let subs = [(0.5, synth_wavenet(4, 7)), (1.0, synth_wavenet(8, 9))];
+        let m = NamModel::parse(&container(
+            &subs,
+            serde_json::json!({"gear_type": "full_rig", "loudness": -1.0}),
+        ))
+        .unwrap();
+        assert_eq!(m.loudness, Some(-21.0));
+        assert!(m.full_rig);
+        let m =
+            NamModel::parse(&container(&subs, serde_json::json!({"gear_type": "amp"}))).unwrap();
+        assert!(!m.full_rig);
+    }
+
+    #[test]
+    fn slimmable_container_full_rig_from_submodel_gear_type() {
+        let mut sub: Value = serde_json::from_str(&synth_wavenet(4, 7)).unwrap();
+        sub["metadata"] = serde_json::json!({"gear_type": "amp_cab"});
+        let j = serde_json::json!({"architecture": "SlimmableContainer",
+            "config": {"submodels": [{"max_value": 1.0, "model": sub}]},
+            "sample_rate": 48000, "metadata": {}});
+        let m = NamModel::parse(j.to_string().as_bytes()).unwrap();
+        assert!(m.full_rig);
+        sub["metadata"] = serde_json::json!({"gear_type": "amp"});
+        let j = serde_json::json!({"architecture": "SlimmableContainer",
+            "config": {"submodels": [{"max_value": 1.0, "model": sub}]},
+            "sample_rate": 48000, "metadata": {}});
+        assert!(!NamModel::parse(j.to_string().as_bytes()).unwrap().full_rig);
+    }
+
+    #[test]
+    fn slimmable_container_falls_back_to_container_fields() {
+        let mut sub: Value = serde_json::from_str(&synth_wavenet(4, 7)).unwrap();
+        sub.as_object_mut().unwrap().remove("sample_rate");
+        sub.as_object_mut().unwrap().remove("metadata");
+        let j = serde_json::json!({"architecture": "SlimmableContainer",
+            "config": {"submodels": [{"max_value": 1.0, "model": sub}]},
+            "sample_rate": 44100, "metadata": {"loudness": -7.5}});
+        let m = NamModel::parse(j.to_string().as_bytes()).unwrap();
+        assert_eq!(m.loudness, Some(-7.5));
+        assert_eq!(m.sample_rate, 44100.0);
+    }
+
+    #[test]
+    fn slimmable_container_without_submodels_is_an_error() {
+        let e = NamModel::parse(&container(&[], serde_json::json!({})))
+            .err()
+            .unwrap();
+        assert!(e.contains("no submodels"), "{e}");
+        let j = r#"{"architecture":"SlimmableContainer","config":{},"weights":[]}"#;
+        assert!(NamModel::parse(j.as_bytes()).is_err());
+    }
+
+    #[derive(Clone, Copy)]
+    enum Secondary {
+        Absent,
+        Null,
+        ListOfNulls,
+        ReluOnFirstLayer,
+    }
+
+    /// The synthetic WaveNet with every layer set to `gating` and `secondary_activation` set
+    /// as asked; gated layers need twice the conv and mixin outputs, so the weights are redrawn.
+    fn play_gated(gating: &str, sec: Secondary) -> Vec<f32> {
+        let mut v: Value = serde_json::from_str(&synth_wavenet(8, 3)).unwrap();
+        let mut extra = 0;
+        for l in v["config"]["layers"].as_array_mut().unwrap() {
+            let n = l["dilations"].as_array().unwrap().len();
+            let c = l["channels"].as_u64().unwrap() as usize;
+            extra += n * c * (3 * c + 2);
+            l["gating_mode"] = serde_json::json!(vec![gating; n]);
+            let mut list = vec![Value::Null; n];
+            list[0] = serde_json::json!("ReLU");
+            match sec {
+                Secondary::Absent => {}
+                Secondary::Null => l["secondary_activation"] = Value::Null,
+                Secondary::ListOfNulls => {
+                    l["secondary_activation"] = serde_json::json!(vec![Value::Null; n])
+                }
+                Secondary::ReluOnFirstLayer => l["secondary_activation"] = list.into(),
+            }
+        }
+        let len = v["weights"].as_array().unwrap().len() + extra;
+        let mut w: Vec<f32> = (0..len)
+            .map(|i| ((i * 7919 % 211) as f32 / 211.0 - 0.5) * 0.4)
+            .collect();
+        *w.last_mut().unwrap() = 0.02;
+        v["weights"] = serde_json::json!(w);
+        run(&mut NamModel::parse(v.to_string().as_bytes()).unwrap())
+    }
+
+    #[test]
+    fn secondary_activation_per_layer_list() {
+        for gating in ["gated", "blended"] {
+            let none = play_gated(gating, Secondary::Null);
+            assert_eq!(play_gated(gating, Secondary::Absent), none, "{gating}");
+            assert_eq!(play_gated(gating, Secondary::ListOfNulls), none, "{gating}");
+            let relu = play_gated(gating, Secondary::ReluOnFirstLayer);
+            assert_ne!(relu, none, "{gating}: per-layer value must reach its layer");
+        }
     }
 
     /// One array, one layer, 1 channel, kernel 2, dilation 2, Hardtanh (exact), head 1:

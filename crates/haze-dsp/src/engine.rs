@@ -275,6 +275,14 @@ impl Engine {
         let in_stream = if let Some(want) = cfg.input.as_deref() {
             let dev = find_device(&host, want, true).ok_or(format!("input {want} not found"))?;
             let sup = dev.default_input_config().map_err(|e| e.to_string())?;
+            // the device's own name too: `want` is "default" when the KATANA is the system input
+            let fixed = cfg.channel.or_else(|| {
+                katana_dry_channel(want, sup.channels()).or_else(|| {
+                    dev.name()
+                        .ok()
+                        .and_then(|n| katana_dry_channel(&n, sup.channels()))
+                })
+            });
             let mut last_err = String::new();
             let mut got = None;
             // CoreAudio calls back once per IO buffer and its threads are real-time, so the
@@ -298,9 +306,9 @@ impl Engine {
                 };
                 let m = meters.clone();
                 let s = match sup.sample_format() {
-                    cpal::SampleFormat::F32 => build_in::<f32>(&dev, &sc, tx, m, cfg.channel),
-                    cpal::SampleFormat::I16 => build_in::<i16>(&dev, &sc, tx, m, cfg.channel),
-                    cpal::SampleFormat::I32 => build_in::<i32>(&dev, &sc, tx, m, cfg.channel),
+                    cpal::SampleFormat::F32 => build_in::<f32>(&dev, &sc, tx, m, fixed),
+                    cpal::SampleFormat::I16 => build_in::<i16>(&dev, &sc, tx, m, fixed),
+                    cpal::SampleFormat::I32 => build_in::<i32>(&dev, &sc, tx, m, fixed),
                     f => return Err(format!("unsupported input format {f:?}")),
                 };
                 match s.and_then(|s| s.play().map(|_| s).map_err(|e| e.to_string())) {
@@ -451,6 +459,19 @@ fn promote_audio_thread() -> u32 {
     // cpal's WASAPI threads already run at THREAD_PRIORITY_TIME_CRITICAL, and CoreAudio's
     // IO threads are real-time (time-constraint policy) from the start
     u32::from(cfg!(any(windows, target_os = "macos")))
+}
+
+/// A KATANA as the audio interface: USB inputs 1/2 carry the amp's processed (wet) sound and
+/// inputs 3/4 the dry guitar (measured on a KATANA-100 MkII). The auto pick compares inputs 1/2
+/// only, so it would send the wet signal into the PC engine: amp, cabinet and effects twice.
+/// With the channel on auto, a KATANA input uses input 3 (0-based 2).
+fn katana_dry_channel(name: &str, channels: u16) -> Option<usize> {
+    (channels >= 4 && is_katana(name)).then_some(2)
+}
+
+/// The audio device is a BOSS KATANA (friendly name or ALSA card id).
+pub fn is_katana(name: &str) -> bool {
+    name.to_ascii_lowercase().contains("katana")
 }
 
 fn build_in<T: SizedSample>(
@@ -661,4 +682,22 @@ fn build_out<T: SizedSample + FromSample<f32>>(
         None,
     )
     .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::katana_dry_channel;
+
+    #[test]
+    fn katana_auto_input_is_the_dry_channel() {
+        // macOS / Windows friendly names and an ALSA card name
+        assert_eq!(katana_dry_channel("KATANA", 4), Some(2));
+        assert_eq!(katana_dry_channel("IN (KATANA)", 4), Some(2));
+        assert_eq!(katana_dry_channel("front:CARD=KATANA,DEV=0", 4), Some(2));
+        assert_eq!(katana_dry_channel("katana", 6), Some(2));
+        // fewer than 4 inputs: no dry pair to pick, keep the auto pick
+        assert_eq!(katana_dry_channel("KATANA", 2), None);
+        // any other interface keeps the auto pick
+        assert_eq!(katana_dry_channel("Scarlett 2i2 USB", 4), None);
+    }
 }
