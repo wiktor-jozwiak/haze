@@ -590,6 +590,11 @@ pub struct App {
     pub(crate) cab_b: Option<(std::path::PathBuf, Vec<f32>)>,
     pub(crate) cab_blended: bool,
     pub(crate) cab_solo: u8,
+    /// second amp: listening state, load generation, and whether the engine holds a branch
+    pub(crate) dual_mute: [bool; 2],
+    pub(crate) dual_solo: u8,
+    pub(crate) dual_gen: u64,
+    pub(crate) dual_live: bool,
     taps: Vec<std::time::Instant>,
     // ---- IR library window: packs as listed when it opened (rows point into this)
     ir_packs: Vec<crate::irlib::Pack>,
@@ -814,6 +819,10 @@ impl App {
             cab_b: None,
             cab_blended: false,
             cab_solo: 0,
+            dual_mute: [false; 2],
+            dual_solo: 0,
+            dual_gen: 0,
+            dual_live: false,
             taps: Vec::new(),
             ir_packs: Vec::new(),
             ir_rows: Rc::new(VecModel::default()),
@@ -2519,6 +2528,8 @@ impl App {
                 self.cab_a = None;
                 self.cab_b = None;
                 self.cab_blended = false;
+                self.dual_live = false;
+                self.dual_gen += 1;
                 self.sync_dsp();
                 ui.set_ir_name(s("built-in (per amp)"));
                 ui.set_di_name(s("built-in riff"));
@@ -2604,6 +2615,10 @@ impl App {
             haze_dsp::Meters::take_peak(&m.in_peak),
             haze_dsp::Meters::take_peak(&m.out_peak),
         );
+        if self.dual_live {
+            ui.set_a_level(haze_dsp::Meters::take_peak(&m.a_peak));
+            ui.set_b_level(haze_dsp::Meters::take_peak(&m.b_peak));
+        }
         audio_debug(&m, &self.dsp, ip, op);
         ui.set_in_level(fall(ui.get_in_level(), ip));
         ui.set_out_level(fall(ui.get_out_level(), op));
@@ -5047,7 +5062,7 @@ pub(crate) fn fake_neck_note(midi: i32) {
     });
 }
 
-fn with_app(f: impl FnOnce(&mut App)) {
+pub(crate) fn with_app(f: impl FnOnce(&mut App)) {
     let app = APP.with(|a| a.borrow().clone());
     if let Some(app) = app {
         // never re-enter: UI callbacks are delivered from the event loop, not from setters
@@ -5671,6 +5686,7 @@ fn bind(ui: &MainWindow) {
     });
     ui.on_tuner_mute_toggled(|on| with_app(|a| a.set_tuner_mute(on)));
     ui.on_asset_action(|op, k, p| with_app(|a| a.asset_action(op.as_str(), k, p.as_str())));
+    ui.on_dual_action(|op, v| with_app(|a| a.dual_action(op.as_str(), v)));
     ui.on_cab_action(|op, v| with_app(|a| a.cab_action(op.as_str(), v)));
     ui.on_rack_action(|op, i, v| with_app(|a| a.rack_action(op.as_str(), i, v)));
     ui.on_pcfx_toggled(|card| {

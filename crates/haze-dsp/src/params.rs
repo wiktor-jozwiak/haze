@@ -292,6 +292,9 @@ impl Params {
 pub struct Meters {
     pub in_peak: AtomicU32,
     pub out_peak: AtomicU32,
+    /// the two amp branches at the mixer, read like `in_peak`
+    pub a_peak: AtomicU32,
+    pub b_peak: AtomicU32,
     pub in_clip: AtomicU32,
     pub out_clip: AtomicU32,
     /// callbacks that took longer than their buffer duration

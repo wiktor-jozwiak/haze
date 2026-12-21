@@ -4,7 +4,8 @@
 
 use crate::blocks::{Amp, Drive, Gate, HumFilter, Limiter, Modulation, Trim, TRIM_MAKEUP};
 use crate::conv::{Cabinet, IrSpectrum};
-use crate::filters::{db, Fade, NoDenormals, Smooth};
+use crate::dual::{Branch, Settings, MAX_ALIGN};
+use crate::filters::{db, DelayLine, Fade, NoDenormals, Smooth};
 use crate::fx::{Comp, Echo, EqSlot, Verb};
 use crate::fxunit::FxUnit;
 use crate::nam::NamAmp;
@@ -27,6 +28,10 @@ pub const DRUM_MAKEUP: f32 = 5.4;
 
 pub enum Cmd {
     SetRack(Rack),
+    /// second amp branch (None: off), crossfaded in
+    SetDual(Option<Box<Branch>>),
+    /// its knobs, mixer and which side is audible
+    EditDual(Settings, [bool; 2]),
     EditRackBlock(Block),
     /// Replace the user IR (slot 3) or a built-in slot.
     SetIr(usize, Box<IrSpectrum>),
@@ -56,6 +61,7 @@ pub enum Cmd {
 /// Objects the audio thread hands back to be dropped elsewhere.
 pub enum Trash {
     Rack(Rack),
+    Dual(Box<Branch>),
     Ir(Box<IrSpectrum>),
     Di(Box<Vec<f32>>),
     Loop(Box<[f32]>),
@@ -111,6 +117,11 @@ pub struct Chain {
     rack: Rack,
     previous_rack: Option<Rack>,
     rack_fade: Fade,
+    dual: Option<Box<Branch>>,
+    previous_dual: Option<Box<Branch>>,
+    dual_fade: Fade,
+    /// holds the main path back when branch B is the later one
+    align_a: DelayLine,
     modu: Modulation,
     delay: Echo,
     delay2: Echo,
@@ -228,6 +239,10 @@ impl Chain {
             rack: Rack::default(),
             previous_rack: None,
             rack_fade: Fade::new(fs, true),
+            dual: None,
+            previous_dual: None,
+            dual_fade: Fade::new(fs, true),
+            align_a: DelayLine::new(MAX_ALIGN),
             modu: Modulation::new(fs),
             delay: Echo::new(fs),
             delay2: Echo::new(fs),
@@ -312,7 +327,19 @@ impl Chain {
                 }
             }
         }
+        if self.dual_fade.v >= 1.0 {
+            if let Some(old) = self.previous_dual.take() {
+                if let Err(rtrb::PushError::Full(Trash::Dual(old))) =
+                    self.trash.push(Trash::Dual(old))
+                {
+                    self.previous_dual = Some(old);
+                }
+            }
+        }
         while !self.cmds.is_empty() {
+            if self.previous_dual.is_some() && matches!(self.cmds.peek(), Ok(Cmd::SetDual(_))) {
+                break;
+            }
             if self.previous_rack.is_some() && matches!(self.cmds.peek(), Ok(Cmd::SetRack(_))) {
                 break;
             }
@@ -323,6 +350,15 @@ impl Chain {
                     self.rack_fade.v = 0.0;
                 }
                 Cmd::EditRackBlock(value) => self.rack.edit(value),
+                Cmd::SetDual(next) => {
+                    self.previous_dual = std::mem::replace(&mut self.dual, next);
+                    self.dual_fade.v = 0.0;
+                }
+                Cmd::EditDual(settings, audible) => {
+                    if let Some(d) = self.dual.as_mut() {
+                        d.edit(settings, audible);
+                    }
+                }
                 Cmd::SetIr(slot, ir) => {
                     let old = self.cabinet.replace(slot.min(3), ir);
                     // ring full: keep it rather than free here (leaks one IR at worst)
@@ -692,6 +728,7 @@ impl Chain {
         let mut in_peak = 0f32;
         let mut out_peak = 0f32;
         let (mut g_peak, mut d_peak, mut l_peak) = (0f32, 0f32, 0f32);
+        let (mut pa, mut pb) = (0f32, 0f32);
         for i in 0..out_l.len() {
             let src = if use_di {
                 let s = self.di[self.di_pos];
@@ -766,6 +803,8 @@ impl Chain {
             } else {
                 self.rack.tick_pre(x)
             };
+            // both branches hear the same pedals
+            let split = x;
             let [bass, mid, treble, pres, res]: [f32; 5] =
                 std::array::from_fn(|k| self.knobs[K_TONE + k].next(tone[k]));
             let ag = self.amp_gain.next(gain);
@@ -781,6 +820,17 @@ impl Chain {
             if run_cab {
                 self.fades.cab.next(cab_on);
                 x = self.fades.cab.mix(x, speaker);
+            }
+            // whichever branch computes later sets the time; the other one waits
+            let late_a = self
+                .nam
+                .as_ref()
+                .filter(|_| nam_on)
+                .map_or(0.0, |n| n.latency());
+            let late_b = self.dual.as_ref().map_or(late_a, |d| d.latency());
+            self.align_a.push(x);
+            if late_b > late_a {
+                x = self.align_a.read(late_b - late_a);
             }
             // after the amp the signal runs ~20 dB above the guitar level the compressor and
             // the envelope-driven units (touch wah, slow gear, humanizer) are calibrated for:
@@ -820,6 +870,26 @@ impl Chain {
                 }
                 (x, x)
             };
+            if self.dual.is_some() || self.previous_dual.is_some() {
+                let side = |d: &mut Option<Box<Branch>>| match d {
+                    Some(d) => {
+                        let extra = (late_a - d.latency()).max(0.0);
+                        let y = d.tick(split, extra);
+                        d.mix(l, r, y)
+                    }
+                    None => (l, r, 0.0, 0.0),
+                };
+                let new = side(&mut self.dual);
+                let (nl, nr) = if self.dual_fade.v < 1.0 {
+                    let old = side(&mut self.previous_dual);
+                    let f = self.dual_fade.next(true);
+                    (old.0 + f * (new.0 - old.0), old.1 + f * (new.1 - old.1))
+                } else {
+                    (new.0, new.1)
+                };
+                (l, r) = (nl, nr);
+                (pa, pb) = (pa.max(new.2), pb.max(new.3));
+            }
             // delays and reverb: the input fades with the switch, the tail rings on (trails);
             // DIRECT applies only while the block is on
             if run_d1 {

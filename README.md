@@ -132,6 +132,10 @@ Both A/B patches use the same rack. These effects stay on the PC when you send t
 amp or export a TSL file. Changing the order or model crossfades to a fresh rack over 10 ms,
 so existing repeats and reverb tails fade out.
 
+**Dual amp** splits the signal after the Pre amp effects into a second amp (modelled, NAM
+capture or clean DI) with its own cabinet and drive, then mixes both in stereo: level, pan,
+mute, solo, polarity and delay. The preset's post-amp effects stay on amp A.
+
 **Cab mix** adds a second cabinet IR to the loaded one, with level, polarity, delay, low and
 high cut and solo. The mix is mono and is saved with the preset.
 

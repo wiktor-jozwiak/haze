@@ -219,6 +219,28 @@ fn ui_flows() {
     assert!(ui.get_cab_mix().on && !ui.get_ed_dirty());
     cab("remove", 0);
     ui.invoke_save();
+    // A second amp: saved with the preset, mute and solo are not.
+    let dual = |op: &str, v| ui.invoke_dual_action(op.into(), v);
+    dual("add", 0);
+    dual("amp", -1);
+    dual("b-pan", 100);
+    dual("gain", 70);
+    let saved = ui.get_dual();
+    assert!(saved.on && saved.b_pan_text == "R 100" && saved.gain.value == 70);
+    ui.invoke_save();
+    dual("solo", 2);
+    dual("mute", 0);
+    assert!(!ui.get_ed_dirty());
+    ui.invoke_tone_clicked(0);
+    assert!(!ui.get_dual().on);
+    ui.invoke_tone_clicked(2);
+    let m = ui.get_dual();
+    assert!(m.on && m.solo == 0 && !m.mute_a && m.amp == saved.amp);
+    dual("remove", 0);
+    ui.invoke_revert();
+    assert!(ui.get_dual().on && !ui.get_ed_dirty());
+    dual("remove", 0);
+    ui.invoke_save();
     // Moving a block in front of the amp lists it first; a new drive starts there.
     rack("add", 0, 0);
     rack("add", 0, 3);

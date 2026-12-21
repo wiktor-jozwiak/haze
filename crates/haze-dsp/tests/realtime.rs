@@ -593,14 +593,24 @@ fn studio_swaps_and_edits_do_not_allocate_or_free_on_audio_thread() {
         blocks[1].values[2] = 50;
         assert!(h.cmds.push(Cmd::EditRackBlock(blocks[1])).is_ok());
     }
+    for voicing in [-1, 3] {
+        let settings = haze_dsp::dual::Settings {
+            voicing,
+            ..Default::default()
+        };
+        let branch = haze_dsp::dual::Branch::new(48000.0, settings, [true; 2], None, None);
+        assert!(h.cmds.push(Cmd::SetDual(Some(Box::new(branch)))).is_ok());
+        assert!(h.cmds.push(Cmd::EditDual(settings, [true, false])).is_ok());
+    }
+    assert!(h.cmds.push(Cmd::SetDual(None)).is_ok());
     let mut left = [0.0; 128];
     let mut right = [0.0; 128];
     let before = events();
     ARMED.with(|a| a.set(true));
-    for _ in 0..32 {
+    for _ in 0..64 {
         chain.process(&[0.01; 128], &mut left, &mut right);
     }
     ARMED.with(|a| a.set(false));
     assert_eq!(events(), before);
-    assert_eq!(std::iter::from_fn(|| h.trash.pop().ok()).count(), 3);
+    assert_eq!(std::iter::from_fn(|| h.trash.pop().ok()).count(), 5);
 }

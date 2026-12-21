@@ -262,6 +262,47 @@ export struct CabUi {
     lp: RackControl,
 }
 
+export struct DualUi {
+    on: bool,
+    amp: string,
+    amp-missing: bool,
+    ir: string,
+    ir-missing: bool,
+    invert: bool,
+    mute-a: bool,
+    mute-b: bool,
+    solo: int,
+    gain: RackControl,
+    bass: RackControl,
+    middle: RackControl,
+    treble: RackControl,
+    volume: RackControl,
+    drive: RackControl,
+    a-level: RackControl,
+    b-level: RackControl,
+    a-pan: RackControl,
+    b-pan: RackControl,
+    a-pan-text: string,
+    b-pan-text: string,
+    delay: RackControl,
+    delay-text: string,
+}
+
+component Meter inherits Rectangle {
+    in property <float> level;
+    width: 60px;
+    bar := Rectangle {
+        y: (root.height - self.height) / 2;
+        height: 8px;
+        background: T.panel;
+        Rectangle {
+            x: 0;
+            width: bar.width * clamp(root.level, 0, 1);
+            background: root.level >= 1 ? #e5484d : T.accent;
+        }
+    }
+}
+
 component RackSlider inherits HorizontalLayout {
     in property <RackControl> ctl;
     in property <string> display: ctl.value + ctl.unit;
@@ -287,7 +328,14 @@ export component PcFxPage inherits VerticalLayout {
     callback asset(string, int, string);
     in property <CabUi> cab;
     callback cab-edit(string, int);
-    in-out property <bool> cab-view: false;
+    /// 0: rack or global FX (see `studio`), 1: cab mix, 2: second amp
+    in-out property <int> side: 0;
+    property <bool> cab-view: side == 1;
+    property <bool> dual-view: side == 2;
+    in property <DualUi> dual;
+    in property <float> a-level;
+    in property <float> b-level;
+    callback dual-edit(string, int);
     in property <string> tone;
     in property <bool> dirty;
     in property <bool> unsupported;
@@ -310,14 +358,15 @@ export component PcFxPage inherits VerticalLayout {
         VerticalLayout {
             spacing: 2px;
             Text {
-                text: root.cab-view ? "Cabinet" : root.studio ? "Studio rack" : "PC FX";
+                text: root.dual-view ? "Dual amp" : root.cab-view ? "Cabinet" : root.studio ? "Studio rack" : "PC FX";
                 color: T.text;
                 font-family: T.display;
                 font-size: 24px;
                 font-weight: 700;
             }
             Text {
-                text: root.cab-view ? "Two impulse responses of one cabinet, saved with the preset."
+                text: root.dual-view ? "Amp A is the preset's. Amp B is split off after the Pre amp effects."
+                    : root.cab-view ? "Two impulse responses of one cabinet, saved with the preset."
                     : root.studio ? "Pre amp blocks play first, then the amp, then Post amp. Drag the numbered handles to reorder."
                     : root.engine
                     ? "Effects the amp can't do, after the patch's chain. Rhythm follows the practice tempo (" + root.bpm + " BPM)."
@@ -327,9 +376,10 @@ export component PcFxPage inherits VerticalLayout {
             }
         }
         Rectangle { horizontal-stretch: 1; }
-        Btn { text: "Global FX"; active: !root.studio && !root.cab-view; clicked => { root.studio = false; root.cab-view = false; } }
-        Btn { text: "Studio rack (" + root.rows.length + ")"; active: root.studio && !root.cab-view; clicked => { root.studio = true; root.cab-view = false; } }
-        Btn { text: root.cab.on ? "Cab mix (2 IR)" : "Cab mix"; active: root.cab-view; clicked => { root.cab-view = true; } }
+        Btn { text: "Global FX"; active: !root.studio && root.side == 0; clicked => { root.studio = false; root.side = 0; } }
+        Btn { text: "Studio rack (" + root.rows.length + ")"; active: root.studio && root.side == 0; clicked => { root.studio = true; root.side = 0; } }
+        Btn { text: root.cab.on ? "Cab mix (2 IR)" : "Cab mix"; active: root.cab-view; clicked => { root.side = 1; } }
+        Btn { text: root.dual.on ? "Dual amp (on)" : "Dual amp"; active: root.dual-view; clicked => { root.side = 2; } }
     }
     if root.cab-view: VerticalLayout {
         spacing: 12px;
@@ -385,7 +435,94 @@ export component PcFxPage inherits VerticalLayout {
         }
         Rectangle { vertical-stretch: 1; }
     }
-    if root.studio && !root.cab-view: VerticalLayout {
+    if root.dual-view: VerticalLayout {
+        spacing: 12px;
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: root.tone == "" ? "Load a preset to start" : root.tone + (root.dirty ? "  •" : "");
+                color: T.text;
+                font-size: 16px;
+                font-weight: 700;
+                overflow: elide;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            if root.dual.on: Btn { text: "Remove amp B"; clicked => { root.dual-edit("remove", 0); } }
+            Btn { text: "Save preset"; primary: true; enabled: root.dirty; clicked => { root.save(); } }
+        }
+        if !root.dual.on: HorizontalLayout {
+            alignment: start;
+            Btn { text: "+ Second amp"; enabled: root.tone != "" && !root.unsupported; clicked => { root.dual-edit("add", 0); } }
+        }
+        if root.dual.on: VerticalLayout {
+            spacing: 10px;
+            HorizontalLayout {
+                spacing: 8px;
+                Text { text: "Amp B"; color: T.text-2; vertical-alignment: center; }
+                Btn { compact: true; text: "‹"; clicked => { root.dual-edit("amp", -1); } }
+                Text {
+                    text: root.dual.amp-missing ? "Missing: " + root.dual.amp : root.dual.amp;
+                    color: root.dual.amp-missing ? T.accent : T.text;
+                    overflow: elide;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                Btn { compact: true; text: "›"; clicked => { root.dual-edit("amp", 1); } }
+                Text { text: "Cab B"; color: T.text-2; vertical-alignment: center; }
+                Btn { compact: true; text: "‹"; clicked => { root.dual-edit("ir", -1); } }
+                Text {
+                    text: root.dual.ir-missing ? "Missing: " + root.dual.ir : root.dual.ir;
+                    color: root.dual.ir-missing ? T.accent : T.text;
+                    overflow: elide;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                Btn { compact: true; text: "›"; clicked => { root.dual-edit("ir", 1); } }
+            }
+            HorizontalLayout {
+                spacing: 22px;
+                RackSlider { horizontal-stretch: 1; preferred-width: 100px; ctl: root.dual.gain; edited(v) => { root.dual-edit("gain", v); } }
+                RackSlider { horizontal-stretch: 1; preferred-width: 100px; ctl: root.dual.bass; edited(v) => { root.dual-edit("bass", v); } }
+            }
+            HorizontalLayout {
+                spacing: 22px;
+                RackSlider { horizontal-stretch: 1; preferred-width: 100px; ctl: root.dual.middle; edited(v) => { root.dual-edit("middle", v); } }
+                RackSlider { horizontal-stretch: 1; preferred-width: 100px; ctl: root.dual.treble; edited(v) => { root.dual-edit("treble", v); } }
+            }
+            HorizontalLayout {
+                spacing: 22px;
+                RackSlider { horizontal-stretch: 1; preferred-width: 100px; ctl: root.dual.volume; edited(v) => { root.dual-edit("volume", v); } }
+                RackSlider { horizontal-stretch: 1; preferred-width: 100px; ctl: root.dual.drive; edited(v) => { root.dual-edit("drive", v); } }
+            }
+            Text { text: "Mixer"; color: T.text-2; font-size: 12px; }
+            HorizontalLayout {
+                spacing: 10px;
+                Text { width: 16px; text: "A"; color: T.text; font-weight: 700; vertical-alignment: center; }
+                Meter { level: root.a-level; }
+                RackSlider { horizontal-stretch: 1; preferred-width: 100px; ctl: root.dual.a-level; edited(v) => { root.dual-edit("a-level", v); } }
+                RackSlider { horizontal-stretch: 1; preferred-width: 100px; ctl: root.dual.a-pan; display: root.dual.a-pan-text; edited(v) => { root.dual-edit("a-pan", v); } }
+                Btn { compact: true; text: "Mute"; active: root.dual.mute-a; clicked => { root.dual-edit("mute", 0); } }
+                Btn { compact: true; text: "Solo"; active: root.dual.solo == 1; clicked => { root.dual-edit("solo", 1); } }
+            }
+            HorizontalLayout {
+                spacing: 10px;
+                Text { width: 16px; text: "B"; color: T.text; font-weight: 700; vertical-alignment: center; }
+                Meter { level: root.b-level; }
+                RackSlider { horizontal-stretch: 1; preferred-width: 100px; ctl: root.dual.b-level; edited(v) => { root.dual-edit("b-level", v); } }
+                RackSlider { horizontal-stretch: 1; preferred-width: 100px; ctl: root.dual.b-pan; display: root.dual.b-pan-text; edited(v) => { root.dual-edit("b-pan", v); } }
+                Btn { compact: true; text: "Mute"; active: root.dual.mute-b; clicked => { root.dual-edit("mute", 1); } }
+                Btn { compact: true; text: "Solo"; active: root.dual.solo == 2; clicked => { root.dual-edit("solo", 2); } }
+            }
+            HorizontalLayout {
+                spacing: 10px;
+                RackSlider { horizontal-stretch: 1; preferred-width: 100px; ctl: root.dual.delay; display: root.dual.delay-text; edited(v) => { root.dual-edit("delay", v); } }
+                Btn { compact: true; text: "Invert B"; active: root.dual.invert; clicked => { root.dual-edit("invert", 0); } }
+            }
+        }
+        Rectangle { vertical-stretch: 1; }
+    }
+    if root.studio && root.side == 0: VerticalLayout {
         spacing: root.row-spacing;
         HorizontalLayout {
             spacing: 8px;
@@ -524,7 +661,7 @@ export component PcFxPage inherits VerticalLayout {
         }
         Rectangle { vertical-stretch: 1; }
     }
-    if !root.studio && !root.cab-view: VerticalLayout {
+    if !root.studio && root.side == 0: VerticalLayout {
         spacing: 12px;
         for row in 2: HorizontalLayout {
             spacing: 12px;

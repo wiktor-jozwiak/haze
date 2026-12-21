@@ -122,6 +122,8 @@ Po trzecim zadaniu zaktualizować wycenę. Odłożyć rozbudowane modele 3D, skl
 - [x] Pozycja bloku racka: Pre amp (mono, przed wzmacniaczem) albo Post amp (stereo). Pole `pre` w bloku, brak pola oznacza Post. Nowy Drive i Compressor domyślnie Pre. Lista pokazuje bloki w kolejności sygnału.
 - [x] Etap 2, mikser IR: PC FX → Cab mix. Drugi IR z biblioteki, poziom A i B, polaryzacja i opóźnienie B (0–5 ms), filtry dolno- i górnoprzepustowe, solo A/B. Oba IR są miksowane w jeden poza wątkiem audio. Pole `studio.cab` w presecie.
 - [ ] Panorama IR (wymaga stereo za kolumną, razem z etapem 3), mikrofony i udział pomieszczenia.
+- [x] Etap 3, pierwsza wersja: PC FX → Dual amp. Split za efektami Pre, druga gałąź z drive, wzmacniaczem (modelowany, NAM albo czysty DI) i kolumną. Mikser stereo z poziomem, panoramą, mute, solo, miernikami, odwróceniem i opóźnieniem B, przed delayem i pogłosem presetu. Pole `studio.dual`. Latencja resamplingu NAM jest wyrównywana, przesunięcie fazy filtrów modelowanego wzmacniacza względem NAM nie.
+- [ ] Osobne efekty na gałęziach (dziś compressor, EQ, modulacja i jednostki presetu za wzmacniaczem działają tylko na A).
 - [ ] Parametry wzmacniacza i kolumny w dokumencie.
 
 Testy można powtórzyć poleceniami `cargo test -p haze-dsp --test studio -- --nocapture` oraz `cargo test -p katana-studio uitest::ui_flows`.

@@ -1,7 +1,8 @@
 //! Per-tone Studio rack. A/B compares amp patches through the same PC rack.
 use super::{s, App, History};
-use crate::{AssetRow, CabUi, RackControl, RackRow};
+use crate::{AssetRow, CabUi, DualUi, RackControl, RackRow};
 use haze_dsp::conv::CabMix;
+use haze_dsp::dual::{Branch, Settings};
 use haze_dsp::{
     rack::{Block, Kind, Rack, LIMIT},
     Cmd,
@@ -23,6 +24,21 @@ struct Document {
     ir: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     cab: Option<Cab>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    dual: Option<Dual>,
+}
+
+/// The preset's second amp branch. Files are named like pinned ones.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug, Default)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Dual {
+    settings: Settings,
+    /// capture instead of the modelled voicing
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    nam: Option<String>,
+    /// user IR instead of the voicing's cabinet
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ir: Option<String>,
 }
 
 /// The second IR of the preset's cabinet and how it is mixed with the first.
@@ -62,7 +78,7 @@ struct OldDelay {
     mix: i32,
 }
 
-type Parsed = (Vec<Block>, Assets, Option<Cab>);
+type Parsed = (Vec<Block>, Assets, Option<Cab>, Option<Dual>);
 
 fn decode(data: Option<&Value>) -> Option<Parsed> {
     let Some(value) = data else {
@@ -70,6 +86,7 @@ fn decode(data: Option<&Value>) -> Option<Parsed> {
     };
     let mut assets = Assets::default();
     let mut cab = None;
+    let mut dual = None;
     let blocks = match value.get("version")?.as_u64()? {
         1 => {
             let old: OldRack = serde_json::from_value(value.clone()).ok()?;
@@ -90,6 +107,10 @@ fn decode(data: Option<&Value>) -> Option<Parsed> {
             let doc = serde_json::from_value::<Document>(value.clone()).ok()?;
             assets = [doc.nam, doc.ir];
             cab = doc.cab;
+            dual = doc.dual;
+            if dual.as_ref().is_some_and(|d: &Dual| !d.settings.valid()) {
+                return None;
+            }
             if cab.as_ref().is_some_and(|c: &Cab| !c.mix.valid()) {
                 return None;
             }
@@ -102,7 +123,7 @@ fn decode(data: Option<&Value>) -> Option<Parsed> {
             .iter()
             .enumerate()
             .all(|(i, b)| b.valid() && !blocks[..i].iter().any(|other| other.id == b.id)))
-    .then_some((blocks, assets, cab))
+    .then_some((blocks, assets, cab, dual))
 }
 
 pub(super) struct Editor {
@@ -112,6 +133,8 @@ pub(super) struct Editor {
     saved_assets: Assets,
     cab: Option<Cab>,
     saved_cab: Option<Cab>,
+    dual: Option<Dual>,
+    saved_dual: Option<Dual>,
     unsupported: Option<Value>,
     history: History<Vec<Block>>,
     rows: Rc<VecModel<RackRow>>,
@@ -126,7 +149,7 @@ impl Editor {
         } else {
             None
         };
-        let (blocks, assets, cab) = parsed.unwrap_or_default();
+        let (blocks, assets, cab, dual) = parsed.unwrap_or_default();
         Self {
             history: History::new(blocks.clone()),
             saved: blocks.clone(),
@@ -135,6 +158,8 @@ impl Editor {
             assets,
             saved_cab: cab.clone(),
             cab,
+            saved_dual: dual.clone(),
+            dual,
             unsupported,
             rows: Rc::new(VecModel::default()),
             retry: false,
@@ -145,28 +170,35 @@ impl Editor {
         if self.unsupported.is_some() {
             return self.unsupported.clone();
         }
-        (!self.blocks.is_empty() || self.assets != Assets::default() || self.cab.is_some()).then(
-            || {
-                serde_json::to_value(Document {
-                    version: 2,
-                    blocks: self.blocks.clone(),
-                    nam: self.assets[0].clone(),
-                    ir: self.assets[1].clone(),
-                    cab: self.cab.clone(),
-                })
-                .unwrap()
-            },
-        )
+        (!self.blocks.is_empty()
+            || self.assets != Assets::default()
+            || self.cab.is_some()
+            || self.dual.is_some())
+        .then(|| {
+            serde_json::to_value(Document {
+                version: 2,
+                blocks: self.blocks.clone(),
+                nam: self.assets[0].clone(),
+                ir: self.assets[1].clone(),
+                cab: self.cab.clone(),
+                dual: self.dual.clone(),
+            })
+            .unwrap()
+        })
     }
 
     pub(super) fn dirty(&self) -> bool {
-        self.blocks != self.saved || self.assets != self.saved_assets || self.cab != self.saved_cab
+        self.blocks != self.saved
+            || self.assets != self.saved_assets
+            || self.cab != self.saved_cab
+            || self.dual != self.saved_dual
     }
 
     pub(super) fn mark_saved(&mut self) {
         self.saved.clone_from(&self.blocks);
         self.saved_assets.clone_from(&self.assets);
         self.saved_cab.clone_from(&self.cab);
+        self.saved_dual.clone_from(&self.dual);
         self.history.end_gesture();
     }
 }
@@ -206,6 +238,8 @@ impl App {
         let had_blocks = !self.rack.blocks.is_empty() || self.rack.retry;
         self.rack = Editor::open(data);
         self.cab_solo = 0;
+        self.dual_mute = [false; 2];
+        self.dual_solo = 0;
         self.ui().set_rack_rows(self.rack.rows.clone().into());
         self.refresh_rack();
         if had_blocks || !self.rack.blocks.is_empty() {
@@ -245,7 +279,233 @@ impl App {
         if self.rack.cab.is_some() || self.cab_blended {
             self.send_cab();
         }
+        self.send_dual(true);
         self.refresh_assets();
+    }
+
+    /// Which of the two amps reaches the mixer: solo wins over mute.
+    fn audible(&self) -> [bool; 2] {
+        match self.dual_solo {
+            1 => [true, false],
+            2 => [false, true],
+            _ => [!self.dual_mute[0], !self.dual_mute[1]],
+        }
+    }
+
+    /// Bring the engine's second branch up to date. `rebuild`: voicing, capture or IR changed.
+    /// A capture is loaded on a worker thread; anything older that finishes later is dropped.
+    pub(super) fn send_dual(&mut self, rebuild: bool) {
+        let audible = self.audible();
+        let Some(fs) = self.engine.as_ref().map(|e| e.fs()) else {
+            return;
+        };
+        let Some(dual) = self.rack.dual.clone() else {
+            self.dual_gen += 1;
+            if self.dual_live {
+                if let Some(e) = self.engine.as_mut() {
+                    self.dual_live = !e.send(Cmd::SetDual(None));
+                }
+            }
+            return;
+        };
+        if !rebuild {
+            if let Some(e) = self.engine.as_mut() {
+                // a full queue only loses a middle position of a moving fader
+                e.send(Cmd::EditDual(dual.settings, audible));
+            }
+            return;
+        }
+        self.dual_gen += 1;
+        let gen = self.dual_gen;
+        let file = |name: &Option<String>, dir: PathBuf| {
+            name.as_ref().map(|n| dir.join(n)).filter(|p| p.is_file())
+        };
+        let ir = file(&dual.ir, self.asset_dir(1));
+        let Some(nam) = file(&dual.nam, self.asset_dir(0)) else {
+            let b = Branch::new(fs, dual.settings, audible, None, ir.as_deref());
+            return self.put_branch(b);
+        };
+        let rig = crate::t3k::credit(&nam).map(|c| c.has_cab());
+        let _ = std::thread::Builder::new()
+            .name("haze-nam".into())
+            .spawn(move || {
+                let amp = haze_dsp::nam::NamAmp::load_with(&nam, fs, rig);
+                let (amp, error) = match amp {
+                    Ok(a) => (Some(a), None),
+                    Err(e) => (None, Some(e)),
+                };
+                let b = Branch::new(fs, dual.settings, audible, amp, ir.as_deref());
+                let _ = slint::invoke_from_event_loop(move || {
+                    super::with_app(|a| {
+                        if a.dual_gen != gen || a.engine.as_ref().is_none_or(|e| e.fs() != fs) {
+                            return;
+                        }
+                        if let Some(e) = error {
+                            a.toast(format!("Amp B: {e}"), true);
+                        }
+                        a.put_branch(b);
+                        // knobs may have moved while the capture loaded
+                        a.send_dual(false);
+                    })
+                });
+            });
+    }
+
+    fn put_branch(&mut self, b: Branch) {
+        let Some(e) = self.engine.as_mut() else {
+            return;
+        };
+        if e.send(Cmd::SetDual(Some(Box::new(b)))) {
+            self.dual_live = true;
+        } else {
+            self.toast("Engine busy, try again", true);
+        }
+    }
+
+    fn refresh_dual(&self) {
+        let dual = self.rack.dual.as_ref();
+        let d = dual.cloned().unwrap_or_default();
+        let v = d.settings;
+        let control = |label, unit, (minimum, maximum): (i32, i32), value| RackControl {
+            label: s(label),
+            unit: s(unit),
+            minimum,
+            maximum,
+            value,
+        };
+        let knob = |label, value| control(label, "%", Settings::KNOB, value);
+        let pan = |p: i32| match p {
+            0 => "C".to_string(),
+            p if p < 0 => format!("L {}", -p),
+            p => format!("R {p}"),
+        };
+        let amp = d.nam.clone().unwrap_or_else(|| {
+            usize::try_from(v.voicing).map_or_else(
+                |_| "Clean DI (no amp)".into(),
+                |i| haze_dsp::blocks::VOICINGS[i].to_string(),
+            )
+        });
+        let missing = |name: &Option<String>, kind| {
+            name.as_ref()
+                .is_some_and(|n| !self.asset_dir(kind).join(n).is_file())
+        };
+        self.ui().set_dual(DualUi {
+            on: dual.is_some(),
+            amp: s(amp),
+            amp_missing: missing(&d.nam, 0),
+            ir: s(d.ir.as_deref().unwrap_or("built-in cabinet")),
+            ir_missing: missing(&d.ir, 1),
+            invert: v.invert,
+            mute_a: self.dual_mute[0],
+            mute_b: self.dual_mute[1],
+            solo: self.dual_solo as i32,
+            gain: knob("Gain", v.gain),
+            bass: knob("Bass", v.bass),
+            middle: knob("Middle", v.middle),
+            treble: knob("Treble", v.treble),
+            volume: knob("Volume", v.volume),
+            drive: knob("Drive", v.drive),
+            a_level: control("Level", " dB", Settings::LEVEL, v.a_level),
+            b_level: control("Level", " dB", Settings::LEVEL, v.b_level),
+            a_pan: control("Pan", "", Settings::PAN, v.a_pan),
+            b_pan: control("Pan", "", Settings::PAN, v.b_pan),
+            a_pan_text: s(pan(v.a_pan)),
+            b_pan_text: s(pan(v.b_pan)),
+            delay: control("B delay", "", Settings::DELAY, v.delay),
+            delay_text: s(format!("{:.2} ms", v.delay as f32 / 100.0)),
+        });
+    }
+
+    /// Controls of the second amp. Undo does not cover them; Revert does.
+    pub(super) fn dual_action(&mut self, op: &str, value: i32) {
+        if self.hw || self.sel.is_none() || self.rack.unsupported.is_some() {
+            return;
+        }
+        let mut dual = self.rack.dual.clone();
+        let mut rebuild = false;
+        match (op, dual.as_mut()) {
+            ("add", None) => {
+                dual = Some(Dual::default());
+                rebuild = true;
+            }
+            ("remove", Some(_)) => {
+                dual = None;
+                rebuild = true;
+            }
+            // mute and solo are for listening, not part of the preset
+            ("mute", Some(_)) if (0..2).contains(&value) => {
+                self.dual_mute[value as usize] = !self.dual_mute[value as usize];
+            }
+            ("solo", Some(_)) => {
+                self.dual_solo = if self.dual_solo == value as u8 {
+                    0
+                } else {
+                    value.clamp(0, 2) as u8
+                };
+            }
+            ("invert", Some(d)) => d.settings.invert = !d.settings.invert,
+            ("amp", Some(d)) => {
+                // clean DI, the modelled voicings, then the captures of the library
+                let dir = self.asset_dir(0);
+                let captures: Vec<String> = crate::irlib::files(&dir, "nam")
+                    .iter()
+                    .map(|p| reference(p, &dir))
+                    .collect();
+                let modelled = haze_dsp::blocks::VOICINGS.len() as i32 + 1;
+                let at = match &d.nam {
+                    Some(n) => captures
+                        .iter()
+                        .position(|c| c == n)
+                        .map_or(0, |i| modelled + i as i32),
+                    None => d.settings.voicing + 1,
+                };
+                let next = (at + value.signum()).rem_euclid(modelled + captures.len() as i32);
+                if next < modelled {
+                    d.nam = None;
+                    d.settings.voicing = next - 1;
+                } else {
+                    d.nam = Some(captures[(next - modelled) as usize].clone());
+                }
+                rebuild = true;
+            }
+            ("ir", Some(d)) => {
+                let dir = self.asset_dir(1);
+                let irs: Vec<String> = crate::irlib::list(self.lib.root())
+                    .iter()
+                    .map(|p| reference(p, &dir))
+                    .collect();
+                let at = match &d.ir {
+                    Some(n) => irs.iter().position(|c| c == n).map_or(0, |i| i as i32 + 1),
+                    None => 0,
+                };
+                let next = (at + value.signum()).rem_euclid(irs.len() as i32 + 1);
+                d.ir = (next > 0).then(|| irs[next as usize - 1].clone());
+                rebuild = true;
+            }
+            (_, Some(d)) => {
+                let v = &mut d.settings;
+                let (slot, range) = match op {
+                    "gain" => (&mut v.gain, Settings::KNOB),
+                    "bass" => (&mut v.bass, Settings::KNOB),
+                    "middle" => (&mut v.middle, Settings::KNOB),
+                    "treble" => (&mut v.treble, Settings::KNOB),
+                    "volume" => (&mut v.volume, Settings::KNOB),
+                    "drive" => (&mut v.drive, Settings::KNOB),
+                    "a-level" => (&mut v.a_level, Settings::LEVEL),
+                    "b-level" => (&mut v.b_level, Settings::LEVEL),
+                    "a-pan" => (&mut v.a_pan, Settings::PAN),
+                    "b-pan" => (&mut v.b_pan, Settings::PAN),
+                    "delay" => (&mut v.delay, Settings::DELAY),
+                    _ => return,
+                };
+                *slot = value.clamp(range.0, range.1);
+            }
+            _ => return,
+        }
+        self.rack.dual = dual;
+        self.send_dual(rebuild);
+        self.refresh_dual();
+        self.refresh_rack();
     }
 
     fn cab_path(&self, name: &str) -> PathBuf {
@@ -402,6 +662,7 @@ impl App {
         self.ui()
             .set_rack_assets(Rc::new(VecModel::from(rows)).into());
         self.refresh_cab();
+        self.refresh_dual();
     }
 
     pub(super) fn asset_action(&mut self, op: &str, kind: i32, path: &str) {
@@ -460,8 +721,11 @@ impl App {
             return;
         }
         if op == "revert"
-            && (self.rack.assets != self.rack.saved_assets || self.rack.cab != self.rack.saved_cab)
+            && (self.rack.assets != self.rack.saved_assets
+                || self.rack.cab != self.rack.saved_cab
+                || self.rack.dual != self.rack.saved_dual)
         {
+            self.rack.dual.clone_from(&self.rack.saved_dual);
             self.rack.assets.clone_from(&self.rack.saved_assets);
             self.rack.cab.clone_from(&self.rack.saved_cab);
             self.apply_assets();
@@ -589,6 +853,20 @@ mod tests {
         assert!(editor.unsupported.is_none() && !editor.dirty());
         assert_eq!(editor.document(), Some(doc.clone()));
         doc["cab"]["mix"]["delay"] = 9999.into();
+        assert!(Editor::open(Some(&doc)).unsupported.is_some());
+    }
+
+    #[test]
+    fn second_amp_round_trips_and_bad_values_are_left_alone() {
+        let dual = Dual {
+            nam: Some("x.nam".into()),
+            ..Default::default()
+        };
+        let mut doc = serde_json::json!({"version":2,"blocks":[],"dual":dual});
+        let editor = Editor::open(Some(&doc));
+        assert!(editor.unsupported.is_none() && !editor.dirty());
+        assert_eq!(editor.document(), Some(doc.clone()));
+        doc["dual"]["settings"]["voicing"] = 7.into();
         assert!(Editor::open(Some(&doc)).unsupported.is_some());
     }
 

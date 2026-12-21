@@ -57,7 +57,7 @@ import { StartersPage } from "page-starters.slint";
 import { TunerPage, TunerString } from "page-tuner.slint";
 import { NeckDot, NeckNote } from "neck.slint";
 import { NeckPage } from "page-neck.slint";
-import { PcFxPage, PcCard, PcCtl, RackRow, AssetRow, CabUi, RackControl } from "page-pcfx.slint";
+import { PcFxPage, PcCard, PcCtl, RackRow, AssetRow, CabUi, DualUi, RackControl } from "page-pcfx.slint";
 import { Picker } from "picker.slint";
 import { SlotPicker, ConfirmWrite, UnsavedDialog, ImportDialog, AddToSetlist, TagsDialog, KeysDialog, T3kSplash, T3kKeyDialog, TelemetryDialog } from "dialogs.slint";
 import { LiveView } from "live.slint";
@@ -190,6 +190,10 @@ export component MainWindow inherits Window {
     callback asset-action(string, int, string);
     in property <CabUi> cab-mix;
     callback cab-action(string, int);
+    in property <DualUi> dual;
+    in property <float> a-level;
+    in property <float> b-level;
+    callback dual-action(string, int);
     in property <bool> rack-undo;
     in property <bool> rack-redo;
     in property <bool> rack-unsupported;
@@ -908,6 +912,10 @@ export component MainWindow inherits Window {
                     assets: root.rack-assets;
                     cab: root.cab-mix;
                     cab-edit(op,v) => { root.cab-action(op,v); }
+                    dual: root.dual;
+                    a-level: root.a-level;
+                    b-level: root.b-level;
+                    dual-edit(op,v) => { root.dual-action(op,v); }
                     asset(op,k,p) => { root.asset-action(op,k,p); }
                     tone: root.has-selection ? root.ed-name : "";
                     dirty: root.ed-dirty;

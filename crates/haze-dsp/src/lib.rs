@@ -10,6 +10,7 @@ pub mod blocks;
 pub mod chain;
 pub mod conv;
 pub mod di;
+pub mod dual;
 pub mod engine;
 pub mod filters;
 pub mod fx;
