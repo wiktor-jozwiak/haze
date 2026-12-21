@@ -492,7 +492,14 @@ impl CabMix {
         let gb = if self.invert { -gb } else { gb };
         let delay = self.delay as f32 * 1e-5 * fs;
         let (whole, frac) = (delay as usize, delay.fract());
-        let len = a.len().max(b.len() + whole + 1).min(MAX_IR);
+        // the cuts ring on after the IRs end: leave room for that tail
+        let cut_at = if self.hp > Self::HP.0 {
+            Some(self.hp)
+        } else {
+            (self.lp < Self::LP.1).then_some(self.lp)
+        };
+        let tail = cut_at.map_or(0, |hz| (2.0 * fs / hz as f32) as usize);
+        let len = (a.len().max(b.len() + whole + 1) + tail).min(MAX_IR);
         let at = |x: &[f32], i: Option<usize>| i.and_then(|i| x.get(i)).copied().unwrap_or(0.0);
         let mut out: Vec<f32> = (0..len)
             .map(|i| {
@@ -604,6 +611,18 @@ mod tests {
 #[cfg(test)]
 mod cab_mix_tests {
     use super::*;
+
+    #[test]
+    fn a_short_ir_keeps_the_tail_of_its_cut() {
+        let mix = CabMix {
+            a: 0,
+            lp: 2000,
+            ..Default::default()
+        };
+        let out = mix.blend(&[1.0], &[0.0], 1, 48000.0);
+        let dc: f32 = out.iter().sum();
+        assert!((dc - 1.0).abs() < 0.02, "{dc} over {} samples", out.len());
+    }
 
     #[test]
     fn identical_irs_cancel_when_one_is_inverted() {

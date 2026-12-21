@@ -407,6 +407,12 @@ impl Engine {
         self.cmds.push(c).is_ok()
     }
 
+    /// Room for one more command. `send` drops what does not fit, so ask first for anything
+    /// that must not be lost.
+    pub fn can_send(&self) -> bool {
+        !self.cmds.is_full()
+    }
+
     /// Free objects the audio thread replaced. Call regularly from the UI thread.
     pub fn collect_trash(&mut self) {
         while let Ok(t) = self.trash.pop() {

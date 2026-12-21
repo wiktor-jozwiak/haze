@@ -301,18 +301,16 @@ impl App {
         };
         let Some(dual) = self.rack.dual.clone() else {
             self.dual_gen += 1;
-            if self.dual_live {
-                if let Some(e) = self.engine.as_mut() {
-                    self.dual_live = !e.send(Cmd::SetDual(None));
-                }
+            self.dual_edit = false;
+            if self.dual_live || self.dual_next.is_some() {
+                self.dual_next = Some(None);
+                self.flush_dual();
             }
             return;
         };
         if !rebuild {
-            if let Some(e) = self.engine.as_mut() {
-                // a full queue only loses a middle position of a moving fader
-                e.send(Cmd::EditDual(dual.settings, audible));
-            }
+            self.dual_edit = true;
+            self.flush_dual();
             return;
         }
         self.dual_gen += 1;
@@ -352,13 +350,30 @@ impl App {
     }
 
     fn put_branch(&mut self, b: Branch) {
+        self.dual_next = Some(Some(Box::new(b)));
+        self.flush_dual();
+    }
+
+    /// Deliver the waiting branch, then the mixer settings: in that order, so an edit never
+    /// lands on the branch that is about to be replaced. What does not fit stays for later.
+    pub(super) fn flush_dual(&mut self) {
+        let audible = self.audible();
         let Some(e) = self.engine.as_mut() else {
             return;
         };
-        if e.send(Cmd::SetDual(Some(Box::new(b)))) {
-            self.dual_live = true;
-        } else {
-            self.toast("Engine busy, try again", true);
+        if self.dual_next.is_some() {
+            if !e.can_send() {
+                return;
+            }
+            let next = self.dual_next.take().unwrap();
+            self.dual_live = next.is_some();
+            e.send(Cmd::SetDual(next));
+        }
+        if self.dual_edit && e.can_send() {
+            if let Some(d) = &self.rack.dual {
+                e.send(Cmd::EditDual(d.settings, audible));
+            }
+            self.dual_edit = false;
         }
     }
 
@@ -513,10 +528,11 @@ impl App {
     }
 
     /// Put the user IR into the engine, mixed with the preset's second one if it has it.
-    /// `false`: the engine's queue is full.
-    pub(super) fn send_cab(&mut self) -> bool {
+    /// A full queue sets `cab_retry`.
+    pub(super) fn send_cab(&mut self) {
+        self.cab_retry = false;
         let Some(fs) = self.engine.as_ref().map(|e| e.fs()) else {
-            return true;
+            return;
         };
         let second = self.rack.cab.clone().and_then(|c| {
             let path = self.cab_path(&c.ir);
@@ -528,7 +544,7 @@ impl App {
             Some(c.mix)
         });
         let Some((name, a)) = self.cab_a.as_ref() else {
-            return true;
+            return;
         };
         let mixed = second
             .zip(self.cab_b.as_ref())
@@ -536,13 +552,13 @@ impl App {
         let blended = mixed.is_some();
         let spec = haze_dsp::conv::IrSpectrum::new(mixed.as_deref().unwrap_or(a), name.clone());
         let Some(e) = self.engine.as_mut() else {
-            return true;
+            return;
         };
-        let sent = e.send(Cmd::SetIr(3, Box::new(spec)));
-        if sent {
+        if e.send(Cmd::SetIr(3, Box::new(spec))) {
             self.cab_blended = blended;
+        } else {
+            self.cab_retry = true;
         }
-        sent
     }
 
     fn refresh_cab(&self) {
@@ -624,7 +640,6 @@ impl App {
             _ => return,
         }
         self.rack.cab = cab;
-        // a full queue only loses a middle position of a moving fader
         self.send_cab();
         self.refresh_cab();
         self.refresh_rack();
@@ -692,6 +707,10 @@ impl App {
         // pinning what already plays needs no reload
         if op == "pin" {
             self.from_pin[kind] = true;
+            if kind == 0 {
+                // a capture still loading would replace the one just pinned
+                self.nam_gen += 1;
+            }
             self.refresh_assets();
         } else {
             self.apply_assets();

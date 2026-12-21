@@ -330,6 +330,15 @@ export component TopBar inherits Rectangle {
             }
         }
 
+        // No room for the meters: still say when something clipped.
+        if !root.hw-mode && root.narrow && (root.in-clip || root.out-clip): Text {
+            text: root.in-clip && root.out-clip ? "CLIP IN/OUT" : root.in-clip ? "CLIP IN" : "CLIP OUT";
+            color: T.danger;
+            font-size: 11px;
+            font-weight: 700;
+            vertical-alignment: center;
+        }
+
         // Keep the settings button reachable when a zoomed-in PC toolbar runs out of room.
         if !root.hw-mode && !root.narrow: VerticalLayout {
             alignment: center;

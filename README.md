@@ -134,7 +134,8 @@ so existing repeats and reverb tails fade out.
 
 **Dual amp** splits the signal after the Pre amp effects into a second amp (modelled, NAM
 capture or clean DI) with its own cabinet and drive, then mixes both in stereo: level, pan,
-mute, solo, polarity and delay. The preset's post-amp effects stay on amp A.
+mute, solo, polarity and delay. The preset's post-amp compressor, EQ, modulation and effect
+units stay on amp A; its delays and reverb follow the mixer and process both amps.
 
 **Cab mix** adds a second cabinet IR to the loaded one, with level, polarity, delay, low and
 high cut and solo. The mix is mono and is saved with the preset.

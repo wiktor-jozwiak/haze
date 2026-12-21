@@ -826,7 +826,8 @@ impl Chain {
                 .nam
                 .as_ref()
                 .filter(|_| nam_on)
-                .map_or(0.0, |n| n.latency());
+                .map_or(0.0, |n| n.latency())
+                + if cab_on { crate::conv::B as f32 } else { 0.0 };
             let late_b = self.dual.as_ref().map_or(late_a, |d| d.latency());
             self.align_a.push(x);
             if late_b > late_a {
@@ -1044,6 +1045,8 @@ impl Chain {
         Meters::raise(&self.meters.drum_peak, d_peak);
         Meters::raise(&self.meters.loop_peak, l_peak);
         Meters::raise(&self.meters.out_peak, out_peak);
+        Meters::raise(&self.meters.a_peak, pa);
+        Meters::raise(&self.meters.b_peak, pb);
         if in_peak >= 0.99 {
             self.meters
                 .in_clip

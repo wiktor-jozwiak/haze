@@ -595,6 +595,10 @@ pub struct App {
     pub(crate) dual_solo: u8,
     pub(crate) dual_gen: u64,
     pub(crate) dual_live: bool,
+    /// second-amp commands and the cabinet IR still waiting for room in the engine's queue
+    pub(crate) dual_next: Option<Option<Box<haze_dsp::dual::Branch>>>,
+    pub(crate) dual_edit: bool,
+    pub(crate) cab_retry: bool,
     taps: Vec<std::time::Instant>,
     // ---- IR library window: packs as listed when it opened (rows point into this)
     ir_packs: Vec<crate::irlib::Pack>,
@@ -823,6 +827,9 @@ impl App {
             dual_solo: 0,
             dual_gen: 0,
             dual_live: false,
+            dual_next: None,
+            dual_edit: false,
+            cab_retry: false,
             taps: Vec::new(),
             ir_packs: Vec::new(),
             ir_rows: Rc::new(VecModel::default()),
@@ -2529,6 +2536,9 @@ impl App {
                 self.cab_b = None;
                 self.cab_blended = false;
                 self.dual_live = false;
+                self.dual_next = None;
+                self.dual_edit = false;
+                self.cab_retry = false;
                 self.dual_gen += 1;
                 self.sync_dsp();
                 ui.set_ir_name(s("built-in (per amp)"));
@@ -2573,6 +2583,10 @@ impl App {
     fn meter_frame(&mut self) {
         if self.rack.retry {
             self.send_rack();
+        }
+        self.flush_dual();
+        if self.cab_retry {
+            self.send_cab();
         }
         let Some(e) = self.engine.as_mut() else {
             return;
@@ -3484,7 +3498,9 @@ impl App {
                 })
                 .map(|x| {
                     self.cab_a = Some((name.clone(), x));
-                    self.send_cab()
+                    // a full queue is retried from the meter timer
+                    self.send_cab();
+                    true
                 })
         } else {
             haze_dsp::conv::load_wav(path, fs, Some(fs as usize * 300))
@@ -4323,9 +4339,10 @@ impl App {
         // live before the switch: the amp held these edits and has just dropped them, so the
         // editor follows it (Undo brings them back); edits the amp never had stay on screen
         let was_live = prev.is_some() && prev == self.sel;
-        let dropped = (follow && self.hw && was_live && self.has_unsaved())
+        let dropped = (follow && self.hw && was_live && !self.rack.dirty() && self.has_unsaved())
             .then(|| (self.sel.clone().unwrap_or_default(), self.edit.clone()));
-        if follow && self.hw && (was_live || !self.has_unsaved()) {
+        // rack, cab and second amp edits have no Undo to come back from, so they hold the editor
+        if follow && self.hw && ((was_live && !self.rack.dirty()) || !self.has_unsaved()) {
             if live.is_none() {
                 let label = SLOT_LABELS
                     .get(self.cur_slot as usize)

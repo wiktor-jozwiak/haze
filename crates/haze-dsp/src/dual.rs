@@ -171,7 +171,8 @@ impl Branch {
 
     /// Samples of computational delay, to be matched by the other branch.
     pub(crate) fn latency(&self) -> f32 {
-        self.nam.as_ref().map_or(0.0, NamAmp::latency)
+        let cab = self.cab.as_ref().map_or(0, |_| crate::conv::B);
+        self.nam.as_ref().map_or(0.0, NamAmp::latency) + cab as f32
     }
 
     /// One sample through branch B. `extra` is what the main path is late by.
@@ -218,5 +219,23 @@ impl Branch {
         let a_peak = (l * al).abs().max((r * ar).abs());
         let b_peak = (b * bl).abs().max((b * br).abs());
         (l * al + b * bl, r * ar + b * br, a_peak, b_peak)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_cabinet_counts_towards_latency() {
+        let latency = |voicing| {
+            let s = Settings {
+                voicing,
+                ..Default::default()
+            };
+            Branch::new(48000.0, s, [true; 2], None, None).latency()
+        };
+        assert_eq!(latency(-1), 0.0);
+        assert_eq!(latency(3), crate::conv::B as f32);
     }
 }

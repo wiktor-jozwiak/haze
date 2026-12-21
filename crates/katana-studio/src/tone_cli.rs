@@ -209,9 +209,12 @@ fn build(root: &Path, name: &str, args: &[String], status: &mut i32) -> Result<V
     let mut lib = opts.base.map(|_| open(root, status)).transpose()?;
     let model = opts.model.unwrap_or_default();
     let mut warnings = Vec::new();
+    let mut studio = None;
     let mut patch =
         if let Some(base) = opts.base {
-            let patch = &find(lib.as_ref().unwrap(), base)?.patch;
+            let tone = find(lib.as_ref().unwrap(), base)?;
+            studio = tone.studio.clone();
+            let patch = &tone.patch;
             if opts.model.is_some_and(|target| target != patch.model()) {
                 return Err(format!(
                     "base tone uses {}. Omit --model or match the base.",
@@ -258,7 +261,7 @@ fn build(root: &Path, name: &str, args: &[String], status: &mut i32) -> Result<V
             Some(lib) => lib,
             None => open(root, status)?,
         };
-        let (id, created) = io_result(lib.add_patch(patch, "Haze CLI", ""), status)?;
+        let (id, created) = io_result(lib.add_with_studio(patch, "Haze CLI", "", studio), status)?;
         response["action"] = json!("save");
         response["id"] = json!(id);
         response["created"] = json!(created);

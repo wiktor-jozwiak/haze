@@ -6,6 +6,10 @@ const FS: f32 = 48000.0;
 
 /// The DI riff through the default patch without its effects, with an optional second branch.
 fn render(branch: Option<Settings>) -> (Vec<f32>, Vec<f32>) {
+    render_metered(branch, &Arc::new(Meters::default()))
+}
+
+fn render_metered(branch: Option<Settings>, meters: &Arc<Meters>) -> (Vec<f32>, Vec<f32>) {
     let p = Arc::new(Params::default());
     p.set(P::Source, 1.0);
     for off in [
@@ -33,7 +37,7 @@ fn render(branch: Option<Settings>) -> (Vec<f32>, Vec<f32>) {
     ] {
         p.set(knob, v);
     }
-    let (mut chain, mut h) = Chain::new(FS, p, Arc::new(Meters::default()), None);
+    let (mut chain, mut h) = Chain::new(FS, p, meters.clone(), None);
     if let Some(s) = branch {
         let b = Branch::new(FS, s, [true; 2], None, None);
         assert!(h.cmds.push(Cmd::SetDual(Some(Box::new(b)))).is_ok());
@@ -87,4 +91,12 @@ fn hard_panned_branches_stay_on_their_side() {
     assert!(rms(&delta) < rms(&alone.0) * 0.001, "left is A alone");
     let other: Vec<f32> = both.0.iter().zip(&both.1).map(|(a, b)| a - b).collect();
     assert!(rms(&other) > rms(&alone.0) * 0.1, "right is B");
+}
+
+#[test]
+fn both_branch_meters_move() {
+    let meters = Arc::new(Meters::default());
+    render_metered(Some(Settings::default()), &meters);
+    assert!(Meters::take_peak(&meters.a_peak) > 0.01);
+    assert!(Meters::take_peak(&meters.b_peak) > 0.01);
 }
