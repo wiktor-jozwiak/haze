@@ -126,7 +126,8 @@ jobs:
           # SDK 2.3.4 includes its own headers from the SDK root ("host/pc/asiolist.h"), which
           # asio-sys does not put on the include path: give it to cl.exe and to bindgen's clang
           "CL=/I$sdk" >> $env:GITHUB_ENV
-          "BINDGEN_EXTRA_CLANG_ARGS=-I$($sdk -replace '\\', '/')" >> $env:GITHUB_ENV
+          # the runner's clang is older than the MSVC STL asks for; bindgen only reads declarations
+          "BINDGEN_EXTRA_CLANG_ARGS=-I$($sdk -replace '\\', '/') -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH" >> $env:GITHUB_ENV
       - name: Test
         run: cargo test --release --locked -p haze-dsp --features asio --lib asio
       - name: Build
