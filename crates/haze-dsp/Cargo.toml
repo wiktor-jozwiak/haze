@@ -4,6 +4,11 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+# Windows only. Needs the Steinberg ASIO SDK (CPAL_ASIO_DIR) and libclang at build time, and a
+# binary built with it is distributed under GPL-3.0 (the SDK's open source licence).
+asio = ["cpal/asio", "dep:asio-sys"]
+
 [dependencies]
 cpal = "0.15"
 hound = "3.5.1"
@@ -14,6 +19,9 @@ serde_json.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+asio-sys = { version = "0.2", optional = true }
 
 [dev-dependencies]
 rtrb = "0.4.1"

@@ -7,6 +7,7 @@
 //! are atomics (`params`), large objects travel through SPSC rings (`chain::Cmd` / `Trash`).
 
 pub mod amps;
+pub mod asio;
 pub mod blocks;
 pub mod board;
 pub mod cabfind;
