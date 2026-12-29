@@ -123,6 +123,10 @@ jobs:
           Expand-Archive "$env:RUNNER_TEMP\asiosdk.zip" "$env:RUNNER_TEMP\asio"
           $sdk = (Get-ChildItem "$env:RUNNER_TEMP\asio" -Directory | Select-Object -First 1).FullName
           "CPAL_ASIO_DIR=$sdk" >> $env:GITHUB_ENV
+          # SDK 2.3.4 includes its own headers from the SDK root ("host/pc/asiolist.h"), which
+          # asio-sys does not put on the include path: give it to cl.exe and to bindgen's clang
+          "CL=/I$sdk" >> $env:GITHUB_ENV
+          "BINDGEN_EXTRA_CLANG_ARGS=-I$($sdk -replace '\\', '/')" >> $env:GITHUB_ENV
       - name: Test
         run: cargo test --release --locked -p haze-dsp --features asio --lib asio
       - name: Build
