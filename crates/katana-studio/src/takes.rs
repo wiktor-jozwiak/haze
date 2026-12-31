@@ -85,9 +85,13 @@ fn save_mixer(studio: &Studio, dir: &Path) -> Result<(), String> {
     };
     let json = serde_json::to_vec_pretty(&mixer).map_err(|e| e.to_string())?;
     let (path, tmp) = (dir.join(MIXER), dir.join("takes.json.tmp"));
-    std::fs::write(&tmp, json)
+    let done = std::fs::write(&tmp, json)
         .and_then(|()| std::fs::rename(&tmp, &path))
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string());
+    if done.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    done
 }
 
 /// The takes of the last session and what could not be read. None: there are none. A file that
@@ -300,6 +304,123 @@ mod tests {
         std::fs::remove_file(dir(&root)).unwrap();
         save(&a, &dir(&root)).unwrap();
         assert!(!a.unsaved() && any(&dir(&root)));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn save_overwrites_existing_take_and_cleans_up_tmp() {
+        let root = std::env::temp_dir().join(format!("haze-takes-ow-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dir = dir(&root);
+        let a = Arc::new(Studio::new(48_000));
+
+        // Initial save
+        record(&a, 0.1, 20);
+        a.tracks[0].player.store(true, Relaxed);
+        save(&a, &dir).unwrap();
+        let first_bytes = std::fs::read(file(&dir, 0)).unwrap();
+
+        // Re-record and overwrite existing track-1.wav (exercises write+sync_all+rename on Windows)
+        a.rewind();
+        record(&a, 0.25, 30);
+        assert!(a.unsaved());
+        save(&a, &dir).unwrap();
+        assert!(!a.unsaved());
+        assert!(!file(&dir, 0).with_extension("tmp").exists());
+        let second_bytes = std::fs::read(file(&dir, 0)).unwrap();
+        assert_ne!(first_bytes, second_bytes);
+
+        // Clearing resets the player flag
+        assert!(a.clear(0));
+        assert!(!a.tracks[0].player.load(Relaxed));
+        save(&a, &dir).unwrap();
+        assert!(!file(&dir, 0).exists());
+
+        // Failed rename leaves no .tmp behind for either take or mixer
+        record(&a, 0.1, 10);
+        let _ = std::fs::remove_file(file(&dir, 0));
+        std::fs::create_dir_all(file(&dir, 0)).unwrap();
+        assert!(save(&a, &dir).is_err());
+        assert!(a.unsaved());
+        assert!(!file(&dir, 0).with_extension("tmp").exists());
+        std::fs::remove_dir_all(file(&dir, 0)).unwrap();
+
+        save(&a, &dir).unwrap();
+        let mixer_path = dir.join(MIXER);
+        let _ = std::fs::remove_file(&mixer_path);
+        std::fs::create_dir_all(&mixer_path).unwrap();
+        assert!(save_mixer(&a, &dir).is_err());
+        assert!(!dir.join("takes.json.tmp").exists());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn load_rejects_invalid_specs_and_sanitizes_non_finite() {
+        let root = std::env::temp_dir().join(format!("haze-takes-spec-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+
+        let stereo = root.join("stereo.wav");
+        let mut w = hound::WavWriter::create(
+            &stereo,
+            hound::WavSpec {
+                channels: 2,
+                sample_rate: 48_000,
+                bits_per_sample: 32,
+                sample_format: hound::SampleFormat::Float,
+            },
+        )
+        .unwrap();
+        w.write_sample(0.1f32).unwrap();
+        w.write_sample(0.1f32).unwrap();
+        w.finalize().unwrap();
+
+        let int16 = root.join("int16.wav");
+        let mut w = hound::WavWriter::create(
+            &int16,
+            hound::WavSpec {
+                channels: 3,
+                sample_rate: 48_000,
+                bits_per_sample: 16,
+                sample_format: hound::SampleFormat::Int,
+            },
+        )
+        .unwrap();
+        for _ in 0..3 {
+            w.write_sample(0i16).unwrap();
+        }
+        w.finalize().unwrap();
+
+        let nonfinite = root.join("nonfinite.wav");
+        let mut w = hound::WavWriter::create(
+            &nonfinite,
+            hound::WavSpec {
+                channels: 3,
+                sample_rate: 48_000,
+                bits_per_sample: 32,
+                sample_format: hound::SampleFormat::Float,
+            },
+        )
+        .unwrap();
+        for v in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 0.25, -0.5, 0.75] {
+            w.write_sample(v).unwrap();
+        }
+        w.finalize().unwrap();
+
+        let s = Studio::new(48_000);
+        assert!(s.load(0, &stereo).is_err());
+        assert!(s.load(0, &int16).is_err());
+        assert!(Studio::new(44_100).load(0, &nonfinite).is_err());
+
+        s.load(0, &nonfinite).unwrap();
+        assert_eq!(s.len(0), 2);
+        let out = s.export(&root.join("out")).unwrap();
+        let mut r = hound::WavReader::open(root.join("out").join("track-1.wav")).unwrap();
+        let samples: Vec<f32> = r.samples::<f32>().map(Result::unwrap).collect();
+        assert_eq!(out.len(), 3);
+        assert_eq!(samples, vec![0.0, 0.0, 0.25, -0.5]);
+
         let _ = std::fs::remove_dir_all(&root);
     }
 }
