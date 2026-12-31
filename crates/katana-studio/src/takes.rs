@@ -330,7 +330,9 @@ mod tests {
         let second_bytes = std::fs::read(file(&dir, 0)).unwrap();
         assert_ne!(first_bytes, second_bytes);
 
-        // Clearing resets the player flag
+        // Clearing resets the player flag (set true after the re-record, which resets it to false)
+        a.tracks[0].player.store(true, Relaxed);
+        assert!(a.tracks[0].player.load(Relaxed));
         assert!(a.clear(0));
         assert!(!a.tracks[0].player.load(Relaxed));
         save(&a, &dir).unwrap();
