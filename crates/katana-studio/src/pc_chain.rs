@@ -11,12 +11,12 @@ use super::gear_look::{self, look, Family};
 use super::rack_ui::{
     block_look, model_name, starts_pre, twin_blocks, twin_patch, Rig, Twin, KINDS,
 };
+use super::{eq2_pos_ref, eq2_switch_ref};
 use super::{nice, s, App};
 use crate::{ChainSlot, ChainWire, DragItem, DropSpot, GearGroup, GearLook, GearModel};
 use haze_dsp::rack::{Block, Kind, LIMIT};
 use haze_dsp::{Fork, Fx, Host, Route, Seg, Split, Unit, SPLITS, TWINS};
 use katana_core::chain::{Node, Routing, PATTERNS};
-use katana_core::map::{Key, ParamRef};
 use slint::{Color, Model, VecModel};
 use std::rc::Rc;
 
@@ -921,12 +921,12 @@ impl App {
             })
             .collect();
         // the second EQ has no pedal on the KATANA board: it joins the strip once it is on
-        let on = self.edit.value("Eq(2)", "PRM_EQ_SW") != 0;
+        let on = eq2_switch_ref(self.edit.model()).is_some_and(|r| self.edit.get(r) != 0);
         parts.push(Part {
             fx: Some(Fx::Eq2),
             node: Node::Eq,
             on,
-            pre: self.edit.value("Patch_1", "PRM_POSITION_EQ2") == 0,
+            pre: eq2_pos_ref(self.edit.model()).is_some_and(|r| self.edit.get(r) == 0),
             ty: String::new(),
             shown: on || (self.eq2_kept && !hidden.contains(&Fx::Eq2)),
             look: look(Family::Other, "EQ 2", 3),
@@ -1197,7 +1197,8 @@ impl App {
         if self.layout.is_empty() {
             return;
         }
-        self.eq2_kept |= self.edit.value("Eq(2)", "PRM_EQ_SW") != 0;
+        self.eq2_kept |=
+            super::eq2_switch_ref(self.edit.model()).is_some_and(|r| self.edit.get(r) != 0);
         self.follow_route();
         let parts = self.parts();
         let plan = plan(
@@ -1421,7 +1422,7 @@ impl App {
         if fx != Fx::Eq2 {
             return self.set_node_on(node_of(fx), on);
         }
-        let sw = ParamRef::find_in(self.edit.model(), "Eq(2)", Key::Prm("PRM_EQ_SW"));
+        let sw = super::eq2_switch_ref(self.edit.model());
         if let Some(r) = sw {
             self.set_param(r, on as i16);
             self.refresh_editor();
@@ -1431,7 +1432,9 @@ impl App {
 
     fn part_on(&self, fx: Fx) -> bool {
         match fx {
-            Fx::Eq2 => self.edit.value("Eq(2)", "PRM_EQ_SW") != 0,
+            Fx::Eq2 => {
+                super::eq2_switch_ref(self.edit.model()).is_some_and(|r| self.edit.get(r) != 0)
+            }
             _ => self.node_on(self.panel.node(node_of(fx))),
         }
     }
@@ -1661,8 +1664,7 @@ impl App {
                     a.set_routing(next);
                 }
                 if eq2_pre != eq2 {
-                    let m = a.edit.model();
-                    let at = ParamRef::find_in(m, "Patch_1", Key::Prm("PRM_POSITION_EQ2"));
+                    let at = super::eq2_pos_ref(a.edit.model());
                     if let Some(r) = at {
                         a.set_param(r, !eq2_pre as i16);
                         a.refresh_editor();

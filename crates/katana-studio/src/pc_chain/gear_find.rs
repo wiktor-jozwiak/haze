@@ -12,7 +12,6 @@ use haze_dsp::rack::Block;
 use haze_dsp::rack::Kind;
 use haze_dsp::{Cmd, Fx, Seg, Unit, P};
 use katana_core::chain::Node;
-use katana_core::map::{Key, ParamRef};
 use slint::{Model, VecModel};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -202,7 +201,7 @@ impl App {
     }
 
     fn edit_eq2_on(&mut self) {
-        let sw = ParamRef::find_in(self.edit.model(), "Eq(2)", Key::Prm("PRM_EQ_SW"));
+        let sw = crate::app::eq2_switch_ref(self.edit.model());
         if let Some(r) = sw {
             self.edit.set(r, 1);
         }
