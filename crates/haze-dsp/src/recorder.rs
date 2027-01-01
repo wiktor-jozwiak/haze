@@ -246,6 +246,9 @@ impl Studio {
         let raw: Vec<f32> = match spec.sample_format {
             hound::SampleFormat::Float => r.samples::<f32>().map(|s| s.unwrap_or(0.0)).collect(),
             hound::SampleFormat::Int => {
+                if !(1..=32).contains(&spec.bits_per_sample) {
+                    return Err(format!("unsupported bit depth: {}", spec.bits_per_sample));
+                }
                 let k = 1.0 / (1u64 << (spec.bits_per_sample - 1)) as f32;
                 r.samples::<i32>()
                     .map(|s| s.unwrap_or(0) as f32 * k)
@@ -325,6 +328,7 @@ impl Studio {
         }
         let len = self.len(t);
         self.tracks[t].len.store(0, Relaxed);
+        self.tracks[t].player.store(false, Relaxed);
         self.tracks[t].changed.store(true, Relaxed);
         if let Some(b) = self.tracks[t].buf.get() {
             for x in &b[..len * CH] {
@@ -382,7 +386,9 @@ impl Studio {
                 }
             }
             w.finalize().map_err(|e| e.to_string())?;
-            std::fs::File::open(&tmp)
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open(&tmp)
                 .and_then(|f| f.sync_all())
                 .map_err(text)?;
             std::fs::rename(&tmp, path).map_err(text)?;
