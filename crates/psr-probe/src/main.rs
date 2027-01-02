@@ -1,5 +1,5 @@
 //! psr-probe: what a Yamaha PSR-E473 sends over MIDI, and which standard messages it obeys.
-//! Stage 0 of docs/haze-keys-plan.md.
+//! Stage 0 of Haze Keys.
 
 mod decode;
 mod tests_out;
