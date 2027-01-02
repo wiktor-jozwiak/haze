@@ -84,14 +84,16 @@ enum Class {
 
 /// Must agree with the type matches in `App::sync_dsp`.
 fn class_of(ty: &str) -> Option<Class> {
-    const UNITS: [&str; 17] = [
+    const UNITS: [&str; 21] = [
         "T.WAH",
         "AUTO WAH",
         "PEDAL WAH",
         "WAH 95E",
         "OCTAVE",
         "HEAVY OCTAVE",
+        "HEAVY OCT",
         "PITCH SHIFTER",
+        "PITCH SHIFT",
         "HARMONIST",
         "PEDAL BEND",
         "SLOW GEAR",
@@ -101,6 +103,8 @@ fn class_of(ty: &str) -> Option<Class> {
         "SLICER",
         "AC.GUITAR SIM",
         "AC.PROCESSOR",
+        "AC.GTR SIM",
+        "AC.PROCESS",
         "GUITAR SIM",
     ];
     const MODULATION: [&str; 9] = [
@@ -108,7 +112,7 @@ fn class_of(ty: &str) -> Option<Class> {
     ];
     if ty == "COMP" || ty == "LIMITER" {
         Some(Class::Comp)
-    } else if ty.contains(" EQ") {
+    } else if ty.contains(" EQ") || ty == "GEQ" || ty == "PEQ" {
         Some(Class::Eq)
     } else if UNITS.contains(&ty) {
         Some(Class::Unit)
@@ -2735,6 +2739,22 @@ fn update(model: &slint::VecModel<ChainSlot>, rows: Vec<ChainSlot>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_gen3_mod_and_fx_type_has_a_class() {
+        use katana_core::{map::ParamRef, Model};
+        let ty = ParamRef::find_in(
+            Model::Gen3,
+            "FX(4)",
+            katana_core::map::Key::Prm("PRMID_PATCH_FX_TYPE"),
+        )
+        .unwrap();
+        for t in 0..31 {
+            let label = ty.param.label(t).unwrap().to_uppercase();
+            // the PC engine has no WAVE SYNTH on either generation
+            assert_eq!(class_of(&label).is_some(), label != "WAVE SYNTH", "{label}");
+        }
+    }
 
     fn part(node: Node, pre: bool, ty: &str) -> Part {
         Part {
