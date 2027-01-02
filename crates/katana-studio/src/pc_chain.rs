@@ -1153,6 +1153,33 @@ impl App {
         }
         out
     }
+}
+
+fn eq2_section_for(model: katana_core::Model) -> usize {
+    match model {
+        katana_core::Model::Mk2 => 1,
+        katana_core::Model::Gen3 => 3,
+    }
+}
+
+fn is_eq2_section_for(model: katana_core::Model, section: usize) -> bool {
+    match model {
+        katana_core::Model::Mk2 => section == 1,
+        katana_core::Model::Gen3 => (3..=5).contains(&section),
+    }
+}
+
+impl App {
+    /// First inspector section of EQ 2 for the open patch (`1` on MkII, `3` on Gen 3 where
+    /// sections `0..=2` belong to EQ 1 and `3..=5` to EQ 2).
+    fn eq2_section(&self) -> usize {
+        eq2_section_for(self.edit.model())
+    }
+
+    /// Whether `section` is an EQ 2 inspector section for the open patch.
+    fn is_eq2_section(&self, section: usize) -> bool {
+        is_eq2_section_for(self.edit.model(), section)
+    }
 
     /// What a slot shows of a preset block.
     fn block_slot(&self, out: &mut ChainSlot, part: &Part) {
@@ -1255,7 +1282,7 @@ impl App {
                     BLOCK => {
                         c.index == index
                             && (self.insp != Some(Node::Eq)
-                                || c.section == (self.insp_section == 1) as i32)
+                                || c.section == self.is_eq2_section(self.insp_section) as i32)
                     }
                     RACK | MIX => c.index == index,
                     _ => true,
@@ -1286,7 +1313,7 @@ impl App {
         };
         ui.set_stage_index(index);
         // the look of the block on the stage, also while it is off the chain
-        let fx = if self.insp == Some(Node::Eq) && self.insp_section == 1 {
+        let fx = if self.insp == Some(Node::Eq) && self.is_eq2_section(self.insp_section) {
             Some(Fx::Eq2)
         } else {
             self.insp.and_then(fx_of)
@@ -1336,7 +1363,7 @@ impl App {
                     return;
                 };
                 self.insp = Some(node_of(of));
-                self.insp_section = (of == Fx::Eq2) as usize;
+                self.insp_section = if of == Fx::Eq2 { self.eq2_section() } else { 0 };
                 Stage::Twin(id)
             }
             BLOCK | AMP_A => {
@@ -1345,7 +1372,11 @@ impl App {
                 };
                 if self.insp != Some(n) || n == Node::Eq {
                     self.insp = Some(n);
-                    self.insp_section = section.max(0) as usize;
+                    self.insp_section = if n == Node::Eq && section == 1 {
+                        self.eq2_section()
+                    } else {
+                        section.max(0) as usize
+                    };
                 }
                 Stage::Block
             }
@@ -1578,7 +1609,7 @@ impl App {
     fn show_block(&mut self, fx: Fx) {
         self.stage = Stage::Block;
         self.insp = Some(node_of(fx));
-        self.insp_section = (fx == Fx::Eq2) as usize;
+        self.insp_section = if fx == Fx::Eq2 { self.eq2_section() } else { 0 };
         self.refresh_inspector();
     }
 
@@ -3055,5 +3086,30 @@ mod tests {
         assert_eq!(one.units().count(), now.units().count());
         assert!(alike(&now, &now, true, &|_| true));
         assert!(!alike(&now, &one, false, &|_| true));
+    }
+
+    #[test]
+    fn eq2_sections_match_panel_definitions() {
+        use crate::panel::Panel;
+        use katana_core::{patch::Patch, Model};
+
+        for model in [Model::Mk2, Model::Gen3] {
+            let panel = Panel::for_model(model);
+            let patch = Patch::new(model);
+            let sections = panel.sections(panel.node(Node::Eq), &patch);
+            let first = eq2_section_for(model);
+            assert_eq!(sections[first].name, "EQ 2", "{model:?}");
+            for (i, sec) in sections.iter().enumerate() {
+                assert_eq!(
+                    is_eq2_section_for(model, i),
+                    sec.name.starts_with("EQ 2"),
+                    "{model:?} section {i} ({})",
+                    sec.name
+                );
+            }
+        }
+        assert_eq!(eq2_section_for(Model::Mk2), 1);
+        assert_eq!(eq2_section_for(Model::Gen3), 3);
+        assert!(!is_eq2_section_for(Model::Gen3, 1));
     }
 }
