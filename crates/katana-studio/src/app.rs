@@ -4066,7 +4066,7 @@ impl App {
                         0.0,
                     ],
                 ),
-                "HEAVY OCTAVE" => (
+                "HEAVY OCTAVE" | "HEAVY OCT" => (
                     2,
                     [
                         -12.0,
@@ -4081,7 +4081,7 @@ impl App {
                         0.0,
                     ],
                 ),
-                "PITCH SHIFTER" => {
+                "PITCH SHIFTER" | "PITCH SHIFT" => {
                     let two = v("PITCHSHIFT_VOICE") >= 1.0;
                     (
                         2,
@@ -4217,7 +4217,7 @@ impl App {
                         0.0,
                     ],
                 ),
-                "AC.GUITAR SIM" => (
+                "AC.GUITAR SIM" | "AC.GTR SIM" => (
                     8,
                     [
                         0.24 * v("ACSIM_LOW") - 2.0,
@@ -4232,7 +4232,7 @@ impl App {
                         0.0,
                     ],
                 ),
-                "AC.PROCESSOR" => {
+                "AC.PROCESSOR" | "AC.PROCESS" => {
                     let body = [3.0, 5.0, 2.0, 6.0][(v("ACPROCESS_TYPE") as usize).min(3)];
                     (
                         8,
@@ -4467,12 +4467,13 @@ impl App {
                     });
                 }
             }
-            let fx_eq = [Node::Mod, Node::Fx]
-                .into_iter()
-                .find(|n| self.node_on(node(*n)) && ty(*n).contains(" EQ"));
+            let fx_eq = [Node::Mod, Node::Fx].into_iter().find(|n| {
+                let t = ty(*n);
+                self.node_on(node(*n)) && (t.contains(" EQ") || t == "GEQ" || t == "PEQ")
+            });
             match fx_eq {
                 Some(n) => {
-                    let geq = ty(n).contains("GRAPHIC");
+                    let geq = matches!(ty(n).as_str(), "GRAPHIC EQ" | "GEQ");
                     let pfx = if geq { "PRM_FX1_GEQ_" } else { "PRM_FX1_PEQ_" };
                     d.set(P::FxEqSlot, (n == Node::Fx) as i32 as f32);
                     set_eq(2, true, pre_amp(n), geq, &|name| {

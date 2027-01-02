@@ -2725,6 +2725,79 @@ fn gen3_sync_dsp_produces_audio() {
         assert_eq!(v[P::ReverbType as usize], want, "Gen 3 reverb type={g3_ty}");
     }
 
+    // Gen 3 effect types whose labels differ from MkII: the FX unit reads their settings
+    let fx_patch = |label: &str, prms: &[(&'static str, i16)]| {
+        let mut p3 = katana_core::Patch::new(Model::Gen3);
+        set(&mut p3, "SW", "PRMID_PATCH_SW_FX_SW", 1);
+        let ty = ParamRef::find_in(Model::Gen3, "FX(4)", Key::Prm("PRMID_PATCH_FX_TYPE")).unwrap();
+        let t = (0..31)
+            .find(|t| ty.param.label(*t) == Some(label))
+            .expect(label);
+        p3.set(ty, t);
+        for &(prm, v) in prms {
+            set(&mut p3, "FX_DETAIL(4)", prm, v);
+        }
+        crate::app::sync_patch_for_test(p3)
+    };
+    for (label, prm, raw, k, want) in [
+        (
+            "HEAVY OCT",
+            "PRMID_PATCH_FX_DETAIL_HEAVYOCTAVE_1OCT_LEVEL",
+            70,
+            1,
+            0.7,
+        ),
+        (
+            "HEAVY OCT",
+            "PRMID_PATCH_FX_DETAIL_HEAVYOCTAVE_DIRECT_MIX",
+            40,
+            4,
+            0.4,
+        ),
+        (
+            "PITCH SHIFT",
+            "PRMID_PATCH_FX_DETAIL_PITCHSHIFT_LEVEL1",
+            70,
+            1,
+            0.7,
+        ),
+        (
+            "PITCH SHIFT",
+            "PRMID_PATCH_FX_DETAIL_PITCHSHIFT_DIRECT_MIX",
+            40,
+            4,
+            0.4,
+        ),
+        (
+            "AC.GTR SIM",
+            "PRMID_PATCH_FX_DETAIL_ACSIM_LEVEL",
+            70,
+            3,
+            1.4,
+        ),
+        (
+            "AC.PROCESS",
+            "PRMID_PATCH_FX_DETAIL_ACPROCESS_LEVEL",
+            70,
+            3,
+            1.4,
+        ),
+    ] {
+        let v = fx_patch(label, &[(prm, raw)]);
+        assert_eq!(v[Params::fx(1, EqKey::On)], 1.0, "{label}");
+        let got = v[Params::fx(1, EqKey::V(k))];
+        assert!((got - want).abs() < 1e-4, "{label} {prm}: {got}");
+    }
+    for (label, prm, kind, k) in [
+        ("GEQ", "PRMID_PATCH_FX_DETAIL_GEQ_31Hz", 1.0, 0),
+        ("PEQ", "PRMID_PATCH_FX_DETAIL_PEQ_LOW_GAIN", 0.0, 1),
+    ] {
+        let v = fx_patch(label, &[(prm, 5)]);
+        assert_eq!(v[Params::eq(2, EqKey::On)], 1.0, "{label}");
+        assert_eq!(v[Params::eq(2, EqKey::Kind)], kind, "{label}");
+        assert_eq!(v[Params::eq(2, EqKey::V(k))], 5.0, "{label}");
+    }
+
     // Gen 3 FX/COMP resolved through raw_node() on a non-default colour slot (FX slot 1 -> FX(5))
     let mut p3 = katana_core::Patch::new(Model::Gen3);
     set(&mut p3, "SW", "PRMID_PATCH_SW_FX_SW", 1);
