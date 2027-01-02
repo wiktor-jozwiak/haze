@@ -37,6 +37,7 @@ struct State {
     replies: Vec<(usize, Vec<u8>)>,
     unplugged: bool,
     silent_rq1: bool,
+    mk1: bool,
     incoming: Option<Incoming>,
 }
 
@@ -57,6 +58,7 @@ impl FakeAmp {
             replies: vec![],
             unplugged: false,
             silent_rq1: false,
+            mk1: false,
             incoming: None,
         };
         for s in 0..m.slot_count() {
@@ -88,6 +90,11 @@ impl FakeAmp {
 
     pub fn set_silent_rq1(&self, on: bool) {
         self.0.lock().unwrap().silent_rq1 = on;
+    }
+
+    /// Behave like a Mk1 (issue #30): no reply for the edit buffer from `Delay(1)` on.
+    pub fn set_mk1(&self) {
+        self.0.lock().unwrap().mk1 = true;
     }
 
     /// The player turns a knob: a DT1 at `temp_patch + rel`.
@@ -150,6 +157,10 @@ impl State {
             let addr = sysex::from_bytes([msg[8], msg[9], msg[10], msg[11]]);
             let size = sysex::from_bytes([msg[12], msg[13], msg[14], msg[15]]);
             assert_eq!(msg, m.rq1(DEV, addr, size), "malformed RQ1");
+            let delay = m.temp_patch() + m.blocks()[blk::DELAY1].addr;
+            if self.mk1 && (delay..m.temp_patch() + m.temp_span()).contains(&addr) {
+                return;
+            }
             let data = self.read_mem(addr, size);
             self.reply(&m.dt1(DEV, addr, &data));
         } else {

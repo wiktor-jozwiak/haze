@@ -45,8 +45,7 @@ body:
     id: dump
     attributes:
       label: haze-sysex-dump.txt
-      description: Attach the file, or paste it here
-      render: text
+      description: Attach the file (drag it into this box), or paste it here
     validations:
       required: true
   - type: textarea
