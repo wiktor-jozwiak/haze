@@ -1311,6 +1311,8 @@ mod tests {
 
     #[test]
     fn the_looper_takes_the_sound_with_it_and_panic_empties_it() {
+        // before the desk: its first turn counts from its creation
+        let started = Instant::now();
         let (mut d, _rx) = desk();
         let mut s = crate::sounds::Sound::new(2);
         s.layers[1] = Some(crate::sounds::Layer::new(108));
@@ -1322,7 +1324,8 @@ mod tests {
         d.midi(&[0x80, 60, 0]);
         d.handle(Cmd::Loop(Turn::Go));
         assert_eq!(d.looper.state, looper::State::Playing);
-        assert!(d.sleep() <= Duration::from_millis(400));
+        // the loop is as long as the take, and a busy runner oversleeps
+        assert!(d.sleep() <= started.elapsed());
         d.handle(Cmd::Panic);
         assert_eq!(
             (d.looper.state, d.looper.layers()),
