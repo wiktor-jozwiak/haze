@@ -283,6 +283,8 @@ Useful variables: `KATANA_STUDIO_LIBRARY` (another library folder), `HAZE_PAGE` 
 | `packaging/` | icons, desktop entries, installers, macOS bundle |
 | `.github/workflows/build.yml` | tests and builds; a `v*` tag publishes the release |
 
+Before a pull request read [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## Credits
 
 Built on [Slint], [cpal], [midir], [rtrb], [RealFFT] and [hound]. Developed with the help of [Claude] by
