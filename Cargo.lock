@@ -170,6 +170,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "asio-sys"
+version = "0.2.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "826194e1612938c9be09b78b58323fbb2e326de3d491b4230186cf6e832d8ded"
+dependencies = [
+ "bindgen 0.72.1",
+ "cc",
+ "num-derive",
+ "num-traits",
+ "parse_cfg",
+ "walkdir",
+]
+
+[[package]]
 name = "async-broadcast"
 version = "0.7.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -344,6 +358,8 @@ dependencies = [
  "cexpr",
  "clang-sys",
  "itertools 0.13.0",
+ "log",
+ "prettyplease 0.2.37",
  "proc-macro2",
  "quote",
  "regex",
@@ -362,7 +378,7 @@ dependencies = [
  "cexpr",
  "clang-sys",
  "log",
- "prettyplease",
+ "prettyplease 0.3.0",
  "proc-macro2",
  "quote",
  "regex",
@@ -856,6 +872,7 @@ name = "cpal"
 version = "0.15.3"
 dependencies = [
  "alsa",
+ "asio-sys",
  "core-foundation-sys",
  "coreaudio-rs",
  "dasp_sample",
@@ -865,6 +882,7 @@ dependencies = [
  "mach2",
  "ndk 0.8.0",
  "ndk-context",
+ "num-traits",
  "oboe",
  "wasm-bindgen",
  "wasm-bindgen-futures",
@@ -1672,8 +1690,9 @@ dependencies = [
 
 [[package]]
 name = "haze-dsp"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
+ "asio-sys",
  "cpal",
  "hound",
  "libc",
@@ -1685,7 +1704,7 @@ dependencies = [
 
 [[package]]
 name = "haze-keys"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "cpal",
  "hound",
@@ -1702,7 +1721,7 @@ dependencies = [
 
 [[package]]
 name = "haze-plugin"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "clack-extensions",
  "clack-host",
@@ -2438,14 +2457,14 @@ dependencies = [
 
 [[package]]
 name = "katana-art"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "png 0.17.16",
 ]
 
 [[package]]
 name = "katana-core"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -2453,7 +2472,7 @@ dependencies = [
 
 [[package]]
 name = "katana-midi"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "katana-core",
  "libc",
@@ -2463,7 +2482,7 @@ dependencies = [
 
 [[package]]
 name = "katana-studio"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "base64 0.22.1",
  "getrandom 0.2.17",
@@ -3450,6 +3469,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "parse_cfg"
+version = "4.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "905787a434a2c721408e7c9a252e85f3d93ca0f118a5283022636c0e05a7ea49"
+dependencies = [
+ "nom",
+]
+
+[[package]]
 name = "percent-encoding"
 version = "2.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3608,6 +3636,16 @@ checksum = "e8cf8e6a8aa66ce33f63993ffc4ea4271eb5b0530a9002db8455ea6050c77bfa"
 
 [[package]]
 name = "prettyplease"
+version = "0.2.37"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "479ca8adacdd7ce8f1fb39ce9ecccbfe93a3f1344b3d0d97f20bc0196208f62b"
+dependencies = [
+ "proc-macro2",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "prettyplease"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2bfe0f4c752e450fc2faf62654f1c134747922825d5b04ca717b8874f41a40c0"
@@ -3651,14 +3689,14 @@ checksum = "3d595e54a326bc53c1c197b32d295e14b169e3cfeaa8dc82b529f947fba6bcf5"
 
 [[package]]
 name = "psr-core"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "midly",
 ]
 
 [[package]]
 name = "psr-probe"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "midir",
 ]

@@ -515,6 +515,9 @@ fn dev_label(name: Option<&str>, none: &str) -> String {
     match name {
         None => none.to_string(),
         Some("default") => "System default".to_string(),
+        Some(n) if haze_dsp::asio::is_asio(Some(n)) => {
+            n.replacen(haze_dsp::asio::PREFIX, "ASIO: ", 1)
+        }
         Some(n) => {
             let c = n.split_once("CARD=").map_or(n, |x| x.1);
             c.split(',').next().unwrap_or(c).to_string()
@@ -2755,10 +2758,16 @@ impl App {
         self.sync_dsp();
         self.dsp.set(haze_dsp::P::Source, self.di_on as i32 as f32);
         let mut res = haze_dsp::Engine::start(self.dsp.clone(), &self.audio_cfg);
-        if let (Err(err), Some(want)) = (&res, self.audio_cfg.input.clone()) {
+        let failed = self.audio_cfg.input.clone().or_else(|| {
+            // an ASIO driver picked for the output alone
+            let out = self.audio_cfg.output.clone();
+            out.filter(|o| haze_dsp::asio::is_asio(Some(o)))
+        });
+        if let (Err(err), Some(want)) = (&res, failed) {
             // input gone (unplugged / busy): keep the app usable on the DI player
-            self.toast(format!("Input {want}: {err} — playing DI"), true);
-            let mut cfg = self.audio_cfg.clone();
+            self.toast(format!("Audio {want}: {err} — playing DI"), true);
+            // an ASIO driver that will not open would take the output down with it
+            let mut cfg = haze_dsp::asio::without(&self.audio_cfg);
             cfg.input = None;
             res = haze_dsp::Engine::start(self.dsp.clone(), &cfg);
         }
@@ -5772,6 +5781,8 @@ fn bind(ui: &MainWindow) {
             Some(Popup::AudioIn(list)) => {
                 let d = if v == 0 { None } else { list.get(v as usize - 1).cloned() };
                 a.audio_cfg.input = d.as_ref().map(|d| d.id.clone());
+                haze_dsp::asio::pair(&mut a.audio_cfg, true);
+                a.ui().set_audio_device(s(dev_label(a.audio_cfg.output.as_deref(), "System default")));
                 save_audio_cfg(a.lib.root(), &a.audio_cfg);
                 a.ui().set_audio_input(s(input_label(a.audio_cfg.input.as_deref(), a.audio_cfg.channel)));
                 match &d {
@@ -5835,7 +5846,9 @@ fn bind(ui: &MainWindow) {
             }
             Some(Popup::AudioOut(list)) => {
                 a.audio_cfg.output = if v == 0 { None } else { list.get(v as usize - 1).map(|d| d.id.clone()) };
+                haze_dsp::asio::pair(&mut a.audio_cfg, false);
                 save_audio_cfg(a.lib.root(), &a.audio_cfg);
+                a.ui().set_audio_input(s(input_label(a.audio_cfg.input.as_deref(), a.audio_cfg.channel)));
                 a.ui().set_audio_device(s(dev_label(a.audio_cfg.output.as_deref(), "System default")));
                 if a.engine.is_some() {
                     a.start_engine();

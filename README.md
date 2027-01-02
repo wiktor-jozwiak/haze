@@ -189,6 +189,8 @@ tar xzf haze-linux-x86_64.tar.gz && haze-linux-x86_64/install.sh
 tar xzf haze-keys-linux-x86_64.tar.gz && haze-keys-linux-x86_64/install-keys.sh
 ```
 
+**Windows with ASIO (experimental, lower latency):** [haze-windows-x86_64-asio.zip](https://github.com/wiktor-jozwiak/haze/releases/latest/download/haze-windows-x86_64-asio.zip). This build is GPL-3.0 because of the Steinberg ASIO SDK; see the README inside.
+
 **Windows:** unzip and run the `.exe`. For a KATANA install BOSS's USB driver first and close Tone Studio.
 SmartScreen asks once (*More info → Run anyway*).
 
