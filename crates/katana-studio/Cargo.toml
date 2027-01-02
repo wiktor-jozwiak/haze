@@ -9,6 +9,9 @@ license.workspace = true
 name = "haze"
 path = "src/main.rs"
 
+[features]
+asio = ["haze-dsp/asio"]
+
 [dependencies]
 haze-dsp = { version = "0.7.0", path = "../haze-dsp" }
 katana-core = { path = "../katana-core" }

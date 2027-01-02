@@ -173,6 +173,10 @@ pub fn list_devices(input: bool) -> Vec<DeviceInfo> {
         Err(_) => vec![],
     };
     let mut out = vec![];
+    #[cfg(all(windows, feature = "asio"))]
+    let asio = crate::asio::driver_names();
+    #[cfg(not(all(windows, feature = "asio")))]
+    let asio: Vec<String> = vec![];
     if !input {
         out.push(DeviceInfo {
             id: "default".into(),
@@ -186,6 +190,14 @@ pub fn list_devices(input: bool) -> Vec<DeviceInfo> {
             mic: input && is_mic(&d),
             label: d.clone(),
             id: d,
+            busy: false,
+        });
+    }
+    for d in asio {
+        out.push(DeviceInfo {
+            id: format!("{}{d}", crate::asio::PREFIX),
+            label: format!("ASIO: {d}"),
+            mic: false,
             busy: false,
         });
     }
@@ -243,16 +255,34 @@ pub struct Engine {
 
 impl Engine {
     pub fn start(params: Arc<Params>, cfg: &Config) -> Result<Engine, String> {
-        let host = cpal::default_host();
-        let out_dev = match cfg.output.as_deref() {
-            Some(n) => find_device(&host, n, false).ok_or(format!("output {n} not found"))?,
-            None => host
+        // a config saved by an ASIO build
+        let cfg = &if crate::asio::AVAILABLE {
+            cfg.clone()
+        } else {
+            crate::asio::without(cfg)
+        };
+        #[cfg(all(windows, feature = "asio"))]
+        let asio = crate::asio::driver(cfg)
+            .map(|n| crate::asio::open(n, cfg.buffer))
+            .transpose()?;
+        #[cfg(not(all(windows, feature = "asio")))]
+        let asio: Option<(cpal::Host, cpal::Device, u32)> = None;
+        let is_asio = asio.is_some();
+        let (host, asio_dev, buffer) = match asio {
+            Some((host, dev, buffer)) => (host, Some(dev), buffer),
+            None => (cpal::default_host(), None, cfg.buffer),
+        };
+        let out_dev = match (&asio_dev, cfg.output.as_deref()) {
+            (Some(d), _) => d.clone(),
+            (None, Some(n)) => {
+                find_device(&host, n, false).ok_or(format!("output {n} not found"))?
+            }
+            (None, None) => host
                 .default_output_device()
                 .ok_or("no audio output device")?,
         };
         let out_name = out_dev.name().unwrap_or_else(|_| "default".into());
         let rate = cfg.rate;
-        let buffer = cfg.buffer;
         let out_sup = out_dev.default_output_config().map_err(|e| e.to_string())?;
         let out_ch = out_sup.channels() as usize;
         let stream_cfg = |ch: u16| cpal::StreamConfig {
@@ -275,7 +305,10 @@ impl Engine {
         let mut in_period = 0u32;
         let mut ring_rx = rtrb::RingBuffer::<f32>::new(1).1;
         let in_stream = if let Some(want) = cfg.input.as_deref() {
-            let dev = find_device(&host, want, true).ok_or(format!("input {want} not found"))?;
+            let dev = match &asio_dev {
+                Some(d) => d.clone(),
+                None => find_device(&host, want, true).ok_or(format!("input {want} not found"))?,
+            };
             let sup = dev.default_input_config().map_err(|e| e.to_string())?;
             // the device's own name too: `want` is "default" when the KATANA is the system input
             let fixed = cfg.channel.or_else(|| {
@@ -289,7 +322,10 @@ impl Engine {
             let mut got = None;
             // CoreAudio calls back once per IO buffer and its threads are real-time, so the
             // capture can run at the engine's own buffer size without the ALSA slack.
-            let first = if cfg!(target_os = "macos") {
+            // ASIO switches both directions at once: one size, the engine's.
+            let first = if is_asio {
+                buffer
+            } else if cfg!(target_os = "macos") {
                 buffer.clamp(64, 2048)
             } else {
                 (buffer * 4).clamp(512, 2048)
@@ -297,7 +333,7 @@ impl Engine {
             for size in std::iter::once(first).chain(
                 [256, 512, 1024, 2048, 4096]
                     .into_iter()
-                    .filter(|s| *s > first),
+                    .filter(|s| !is_asio && *s > first),
             ) {
                 let cap = (size as usize * 8).max(8192);
                 let (tx, rx) = rtrb::RingBuffer::<f32>::new(cap);
@@ -313,14 +349,22 @@ impl Engine {
                     cpal::SampleFormat::I32 => build_in::<i32>(&dev, &sc, tx, m, fixed),
                     f => return Err(format!("unsupported input format {f:?}")),
                 };
-                match s.and_then(|s| s.play().map(|_| s).map_err(|e| e.to_string())) {
+                // an ASIO input starts after the output is built: building that one recreates
+                // the driver's buffers, the input's included
+                let s = s.and_then(|s| {
+                    if !is_asio {
+                        s.play().map_err(|e| e.to_string())?;
+                    }
+                    Ok(s)
+                });
+                match s {
                     Ok(s) => {
                         got = Some(s);
                         ring_rx = rx;
                         // ALSA: period = buffer / 4. WASAPI hands over whole device periods
                         // (~10 ms) up to the buffer size per callback; CoreAudio's IO buffer
                         // frame size is the callback size.
-                        in_period = if cfg!(any(windows, target_os = "macos")) {
+                        in_period = if is_asio || cfg!(any(windows, target_os = "macos")) {
                             size
                         } else {
                             size / 4
@@ -338,7 +382,9 @@ impl Engine {
 
         // ring fill the output keeps in reserve: two input periods absorb the burst pattern
         // (input delivers a period at a time, output pulls its own quantum) plus jitter
-        let target = (in_period as usize * 2).max(128);
+        // ASIO delivers and asks in step, so one period is enough there
+        let periods = if is_asio { 1 } else { 2 };
+        let target = (in_period as usize * periods).max(128);
         let sc = stream_cfg(out_ch as u16);
         let jb = Jitter::new(ring_rx, target, in_stream.is_some(), rate as f32);
         let quit = Arc::new(Quit::default());
@@ -375,6 +421,9 @@ impl Engine {
             ),
             f => return Err(format!("unsupported output format {f:?}")),
         }?;
+        if let Some(s) = in_stream.as_ref().filter(|_| is_asio) {
+            s.play().map_err(|e| e.to_string())?;
+        }
         out.play().map_err(|e| e.to_string())?;
 
         let lat_samples = buffer as f32

@@ -105,6 +105,52 @@ jobs:
             shot.png
             shot-keys.png
 
+  # ASIO build for testers: started by hand, never part of a release. The ASIO SDK is taken under
+  # its GPL-3.0 licence, so this binary is GPL-3.0 as a whole (the sources stay MIT).
+  windows-asio:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    env:
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: ASIO SDK
+        shell: pwsh
+        run: |
+          Invoke-WebRequest https://www.steinberg.net/asiosdk -OutFile "$env:RUNNER_TEMP\asiosdk.zip"
+          Expand-Archive "$env:RUNNER_TEMP\asiosdk.zip" "$env:RUNNER_TEMP\asio"
+          $sdk = (Get-ChildItem "$env:RUNNER_TEMP\asio" -Directory | Select-Object -First 1).FullName
+          "CPAL_ASIO_DIR=$sdk" >> $env:GITHUB_ENV
+          # SDK 2.3.4 includes its own headers from the SDK root ("host/pc/asiolist.h"), which
+          # asio-sys does not put on the include path: give it to cl.exe and to bindgen's clang
+          "CL=/I$sdk" >> $env:GITHUB_ENV
+          # the runner's clang is older than the MSVC STL asks for; bindgen only reads declarations
+          "BINDGEN_EXTRA_CLANG_ARGS=-I$($sdk -replace '\\', '/') -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH" >> $env:GITHUB_ENV
+      - name: Test
+        run: cargo test --release --locked -p haze-dsp --features asio --lib asio
+      - name: Build
+        run: cargo build --release --locked -p katana-studio --features asio
+      - name: Smoke test
+        shell: bash
+        run: |
+          ./target/release/haze.exe --png shot.png --size 1280x800
+          test -s shot.png
+      - name: Package
+        shell: pwsh
+        run: |
+          $d = 'haze-windows-x86_64-asio'
+          New-Item -ItemType Directory $d | Out-Null
+          Copy-Item target/release/haze.exe, packaging/windows/README-asio.txt, LICENSE $d/
+          Copy-Item crates/haze-dsp/kit/LICENSE.txt $d/LICENSE-Haze-Acoustic.txt
+          Invoke-WebRequest https://www.gnu.org/licenses/gpl-3.0.txt -OutFile $d/LICENSE-GPL-3.0.txt
+          Compress-Archive -Path $d -DestinationPath "$d.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: haze-windows-x86_64-asio
+          path: haze-windows-x86_64-asio.zip
+
   macos:
     runs-on: macos-15
     env:
