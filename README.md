@@ -101,7 +101,7 @@ Edits go to the temporary patch first, so nothing is stored until you say so.
 |---|---|
 | **KATANA MkII** | supported; the developer's own amp |
 | **KATANA Gen 3** | supported; tried by a user on a KATANA-100 Gen 3, firmware 1.07 ([issue #1](https://github.com/wiktor-jozwiak/haze/issues/1)) |
-| **KATANA Mk1** | not supported yet |
+| **KATANA Mk1** | not supported yet; Haze recognises it and does not connect |
 
 A MkII tone written to a Gen 3 is converted with BOSS Tone Studio's own table. Another model that
 misbehaves? `haze sysex-dump` writes a read-only report; attach it to an issue.

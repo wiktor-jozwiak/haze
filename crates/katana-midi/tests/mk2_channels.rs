@@ -176,3 +176,22 @@ fn silent_amp_times_out_with_an_error() {
         |e| matches!(e, Event::Error(m) if m.starts_with("No reply from the amp")),
     );
 }
+
+#[test]
+fn mk1_is_refused_before_anything_is_written() {
+    let amp = amp();
+    amp.set_mk1();
+    let (_dev, rx) = spawn(&amp);
+    let e = wait_for(&rx, T, |e| {
+        matches!(e, Event::Connected { .. } | Event::Disconnected(_))
+    });
+    assert!(
+        matches!(e, Event::Disconnected(ref m) if m.contains("Mk1")),
+        "{e:?}"
+    );
+    let m = Model::Mk2;
+    assert!(
+        !amp.sent().iter().any(|s| m.parse_dt1(s).is_some()),
+        "DT1 sent to a Mk1"
+    );
+}

@@ -9,7 +9,7 @@ mod dump;
 pub use controller::Controllers;
 pub use dump::sysex_dump;
 
-use katana_core::patch::Patch;
+use katana_core::patch::{blk, Patch};
 use katana_core::sysex::{self, Identity};
 use katana_core::Model;
 use midir::{Ignore, MidiInput, MidiInputConnection, MidiOutput, MidiOutputConnection};
@@ -581,6 +581,14 @@ impl Actor {
             c.dev = id.dev;
             c.model = model;
         }
+        if model == Model::Mk2 && self.lacks_mk2_blocks() {
+            self.conn = None;
+            (self.emit)(Event::Disconnected(format!(
+                "This KATANA looks like a Mk1, which is not supported yet. `haze sysex-dump` makes a report ({})",
+                id.hex()
+            )));
+            return Ok(());
+        }
         // Editor mode: the amp reports knob turns and channel changes as DT1.
         self.dt1(sysex::EDITOR_COMMUNICATION_MODE, &[1])?;
         (self.emit)(Event::Connected {
@@ -595,6 +603,21 @@ impl Actor {
         ));
         self.pending.push_back(Cmd::ReadTemp);
         Ok(())
+    }
+
+    /// A Mk1 identifies with the MkII's family `33` but has a shorter patch: it answers the
+    /// first blocks and stays silent from `Delay(1)` on (issue #30). Checked with reads only,
+    /// before any DT1. An amp that does not answer the name either is not judged here.
+    fn lacks_mk2_blocks(&mut self) -> bool {
+        let m = Model::Mk2;
+        let blocks = m.blocks();
+        let (name, delay) = (&blocks[0], &blocks[blk::DELAY1]);
+        self.rq1(m.temp_patch() + name.addr, name.len as u32)
+            .is_ok()
+            && (0..2).all(|_| {
+                self.rq1(m.temp_patch() + delay.addr, delay.len as u32)
+                    .is_err()
+            })
     }
 
     fn queue_read_temp(&mut self) {
