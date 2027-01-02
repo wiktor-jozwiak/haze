@@ -105,10 +105,9 @@ jobs:
             shot.png
             shot-keys.png
 
-  # ASIO build for testers: started by hand, never part of a release. The ASIO SDK is taken under
+  # Experimental ASIO build, a release file of its own. The ASIO SDK is taken under
   # its GPL-3.0 licence, so this binary is GPL-3.0 as a whole (the sources stay MIT).
   windows-asio:
-    if: github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     env:
       RUSTFLAGS: -C target-feature=+crt-static
@@ -194,7 +193,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [linux, windows, macos]
+    needs: [linux, windows, windows-asio, macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -203,7 +202,7 @@ jobs:
         with:
           merge-multiple: true
       - name: Checksums
-        run: sha256sum haze-linux-x86_64.tar.gz haze-windows-x86_64.zip haze-macos-universal.zip haze-keys-linux-x86_64.tar.gz haze-keys-windows-x86_64.zip > SHA256SUMS
+        run: sha256sum haze-linux-x86_64.tar.gz haze-windows-x86_64.zip haze-windows-x86_64-asio.zip haze-macos-universal.zip haze-keys-linux-x86_64.tar.gz haze-keys-windows-x86_64.zip > SHA256SUMS
       - uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
@@ -211,6 +210,7 @@ jobs:
           files: |
             haze-linux-x86_64.tar.gz
             haze-windows-x86_64.zip
+            haze-windows-x86_64-asio.zip
             haze-macos-universal.zip
             haze-keys-linux-x86_64.tar.gz
             haze-keys-windows-x86_64.zip

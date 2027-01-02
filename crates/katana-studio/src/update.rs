@@ -92,6 +92,8 @@ pub fn install(version: &str) -> Result<(), Box<dyn std::error::Error>> {
     let version = newer(version).ok_or("Invalid update version")?;
     let package = match (std::env::consts::OS, std::env::consts::ARCH) {
         ("linux", "x86_64") => "haze-linux-x86_64.tar.gz",
+        // an ASIO build updates to an ASIO build
+        ("windows", "x86_64") if haze_dsp::asio::AVAILABLE => "haze-windows-x86_64-asio.zip",
         ("windows", "x86_64") => "haze-windows-x86_64.zip",
         ("macos", "aarch64" | "x86_64") => "haze-macos-universal.zip",
         _ => return Err("No installable release for this platform".into()),
@@ -193,7 +195,14 @@ fn extract(archive: &Path, work: &Path) -> io::Result<std::path::PathBuf> {
     #[cfg(not(target_os = "macos"))]
     let (mut command, staged) = {
         #[cfg(windows)]
-        let (program, entry) = (windows_tar()?, "haze-windows-x86_64/haze.exe");
+        let (program, entry) = (
+            windows_tar()?,
+            if haze_dsp::asio::AVAILABLE {
+                "haze-windows-x86_64-asio/haze.exe"
+            } else {
+                "haze-windows-x86_64/haze.exe"
+            },
+        );
         #[cfg(not(windows))]
         let (program, entry) = ("tar", "haze-linux-x86_64/haze");
         let staged = work.join(if cfg!(windows) { "haze.exe" } else { "haze" });

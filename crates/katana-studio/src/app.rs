@@ -2758,9 +2758,14 @@ impl App {
         self.sync_dsp();
         self.dsp.set(haze_dsp::P::Source, self.di_on as i32 as f32);
         let mut res = haze_dsp::Engine::start(self.dsp.clone(), &self.audio_cfg);
-        if let (Err(err), Some(want)) = (&res, self.audio_cfg.input.clone()) {
+        let failed = self.audio_cfg.input.clone().or_else(|| {
+            // an ASIO driver picked for the output alone
+            let out = self.audio_cfg.output.clone();
+            out.filter(|o| haze_dsp::asio::is_asio(Some(o)))
+        });
+        if let (Err(err), Some(want)) = (&res, failed) {
             // input gone (unplugged / busy): keep the app usable on the DI player
-            self.toast(format!("Input {want}: {err} — playing DI"), true);
+            self.toast(format!("Audio {want}: {err} — playing DI"), true);
             // an ASIO driver that will not open would take the output down with it
             let mut cfg = haze_dsp::asio::without(&self.audio_cfg);
             cfg.input = None;

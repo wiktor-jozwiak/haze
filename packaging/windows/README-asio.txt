@@ -1,4 +1,4 @@
-Haze for Windows, ASIO test build
+Haze for Windows, ASIO build (experimental)
 
 This build is distributed under GPL-3.0 (LICENSE-GPL-3.0.txt), because it includes the
 Steinberg ASIO SDK under that licence. Source: https://github.com/wiktor-jozwiak/haze

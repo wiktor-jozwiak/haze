@@ -1690,7 +1690,7 @@ dependencies = [
 
 [[package]]
 name = "haze-dsp"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "asio-sys",
  "cpal",
@@ -1704,7 +1704,7 @@ dependencies = [
 
 [[package]]
 name = "haze-keys"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "cpal",
  "hound",
@@ -1721,7 +1721,7 @@ dependencies = [
 
 [[package]]
 name = "haze-plugin"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "clack-extensions",
  "clack-host",
@@ -2457,14 +2457,14 @@ dependencies = [
 
 [[package]]
 name = "katana-art"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "png 0.17.16",
 ]
 
 [[package]]
 name = "katana-core"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -2472,7 +2472,7 @@ dependencies = [
 
 [[package]]
 name = "katana-midi"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "katana-core",
  "libc",
@@ -2482,7 +2482,7 @@ dependencies = [
 
 [[package]]
 name = "katana-studio"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "base64 0.22.1",
  "getrandom 0.2.17",
@@ -3689,14 +3689,14 @@ checksum = "3d595e54a326bc53c1c197b32d295e14b169e3cfeaa8dc82b529f947fba6bcf5"
 
 [[package]]
 name = "psr-core"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "midly",
 ]
 
 [[package]]
 name = "psr-probe"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "midir",
 ]

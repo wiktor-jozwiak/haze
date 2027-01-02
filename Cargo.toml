@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/katana-core", "crates/katana-midi", "crates/katana-studio", "crates/katana-art", "crates/haze-dsp", "crates/haze-plugin", "crates/psr-probe", "crates/psr-core", "crates/haze-keys"]
 
 [workspace.package]
-version = "0.7.0"
+version = "0.8.0"
 edition = "2021"
 license = "MIT"
 
