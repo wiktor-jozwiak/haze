@@ -30,6 +30,7 @@ mod studio {
     use katana_core::chain::{Node, Routing};
     use katana_core::map::ParamRef;
     use katana_core::patch::Patch;
+    use katana_core::Model as AmpModel;
     use serde::{Deserialize, Serialize};
     use serde_json::Value;
     use std::collections::BTreeMap;

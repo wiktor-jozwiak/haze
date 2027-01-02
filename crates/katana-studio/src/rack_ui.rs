@@ -12,7 +12,7 @@ use haze_dsp::{
     Cmd, Fx, Host, Params, PathMix, Route, Unit, P, TWINS,
 };
 use katana_core::chain::Node;
-use katana_core::map::{Key, ParamRef};
+use katana_core::map::ParamRef;
 use katana_core::patch::Patch;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -541,7 +541,7 @@ impl App {
     /// The switch of a copy.
     pub(super) fn twin_switch(&self, of: Fx) -> Option<ParamRef> {
         match of {
-            Fx::Eq2 => ParamRef::find_in(self.edit.model(), "Eq(2)", Key::Prm("PRM_EQ_SW")),
+            Fx::Eq2 => super::eq2_switch_ref(self.edit.model()),
             _ => self.panel.node(super::pc_chain::node_of(of)).sw,
         }
     }

@@ -1014,7 +1014,7 @@ export component MainWindow inherits Window {
                             glyph: insp-kind;
                             has-sw: insp-has-sw;
                             // the second EQ has a switch of its own, and a slot only while it is on
-                            property <bool> eq2: insp-extra == 0 && insp-section == 1 && insp-sections.length > 1 && insp-sections[1] == "EQ 2";
+                            property <bool> eq2: insp-extra == 0 && ((insp-section == 1 && insp-sections.length > 1 && insp-sections[1] == "EQ 2") || (insp-section >= 3 && insp-sections.length > 3 && insp-sections[3] == "EQ 2"));
                             on: self.eq2 ? chain-sel >= 0 && chain-slots[chain-sel].section == 1 : insp-on;
                             variant: insp-variant;
                             has-types: insp-types.length > 0 && !self.eq2;

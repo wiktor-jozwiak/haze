@@ -170,6 +170,51 @@ fn save_ui_cfg(root: &std::path::Path, c: &UiCfg) {
 
 use crate::practice::PracticeCfg;
 
+fn voicing_of_patch(p: &Patch) -> i32 {
+    if p.model() == AmpModel::Gen3 {
+        let var = p.value("AMP", "PRMID_PATCH_AMP_PREAMP_VARIATION") != 0;
+        return match p.amp_type() {
+            0 => 0,        // ACOUSTIC
+            1 if var => 2, // CLEAN VARIATION
+            1 => 1,        // CLEAN
+            2 if var => 3, // PUSHED VARIATION
+            2 => 2,        // PUSHED
+            3 => 3,        // CRUNCH
+            4 => 4,        // LEAD
+            5 if var => 6, // BROWN VARIATION
+            5 => 5,        // BROWN
+            _ => 1,
+        };
+    }
+    voicing_of(p.amp_type())
+}
+
+pub(super) fn eq2_switch_ref(model: AmpModel) -> Option<ParamRef> {
+    match model {
+        AmpModel::Mk2 => ParamRef::find_in(model, "Eq(2)", katana_core::map::Key::Prm("PRM_EQ_SW")),
+        AmpModel::Gen3 => ParamRef::find_in(
+            model,
+            "EQ_EACH(2)",
+            katana_core::map::Key::Prm("PRMID_PATCH_EQ_EACH_SW"),
+        ),
+    }
+}
+
+pub(super) fn eq2_pos_ref(model: AmpModel) -> Option<ParamRef> {
+    match model {
+        AmpModel::Mk2 => ParamRef::find_in(
+            model,
+            "Patch_1",
+            katana_core::map::Key::Prm("PRM_POSITION_EQ2"),
+        ),
+        AmpModel::Gen3 => ParamRef::find_in(
+            model,
+            "EQ_EACH(2)",
+            katana_core::map::Key::Prm("PRMID_PATCH_EQ_EACH_POSITION"),
+        ),
+    }
+}
+
 /// DSP voicing (`haze_dsp::blocks::VOICINGS`) of a preamp TYPE value: the five panel types
 /// and their variations, and the 26 models Tone Studio can put in a patch.
 fn voicing_of(v: i16) -> i32 {
@@ -1538,6 +1583,7 @@ impl App {
         self.edit = t.patch.clone();
         self.saved = t.patch.clone();
         let studio = t.studio.clone();
+        self.sync_panel();
         self.open_rack(studio.as_ref());
         self.hist.reset(self.edit.clone());
         self.hist_other.reset(self.edit.clone());
@@ -3837,8 +3883,7 @@ impl App {
                 _ => {}
             }
         }
-        let voicing =
-            (self.rack.rig.voicing).unwrap_or_else(|| voicing_of(e.get(self.panel.amp_type)));
+        let voicing = (self.rack.rig.voicing).unwrap_or_else(|| voicing_of_patch(e));
         d.set(P::AmpVoicing, voicing as f32);
         d.set(
             P::CabIr,
@@ -3891,11 +3936,12 @@ impl App {
 
         // a param by block and PRM name, raw value (0 when the patch has no such param)
         let raw = |block: &str, prm: &str| e.value(block, prm) as f32;
+        // a param of node `n` by its MkII PRM name, resolved for MkII or active Gen 3 colour slot
+        let raw_node = |n: Node, prm: &str| self.node_param(n, prm).map_or(0, |r| e.get(r)) as f32;
         // pre-amp placement follows the chain pattern the patch uses
         let layout = self.routing().layout();
         let at = |n: Node| layout.iter().position(|x| *x == n).unwrap_or(usize::MAX);
         let pre_amp = |n: Node| at(n) < at(Node::Amp);
-        let fx_block = |n: Node| if n == Node::Mod { "Fx(1)" } else { "Fx(2)" };
 
         // MOD block, or FX when MOD is off
         let mod_kind = |t: &str| {
@@ -3937,8 +3983,7 @@ impl App {
         // the other MOD / FX types: one effect unit per slot (`haze_dsp::fxunit::FX_KINDS`)
         for (slot, n) in [Node::Mod, Node::Fx].into_iter().enumerate() {
             use haze_dsp::{EqKey, Params};
-            let b = fx_block(n);
-            let v = |prm: &str| raw(b, &format!("PRM_FX1_{prm}"));
+            let v = |prm: &str| raw_node(n, &format!("PRM_FX1_{prm}"));
             let pct = |prm: &str| v(prm) / 100.0;
             // BOSS effect LEVELs that start at 50 have unity there (100 = +6 dB)
             let lvl = |prm: &str| v(prm) / 50.0;
@@ -4021,7 +4066,7 @@ impl App {
                         0.0,
                     ],
                 ),
-                "HEAVY OCTAVE" => (
+                "HEAVY OCTAVE" | "HEAVY OCT" => (
                     2,
                     [
                         -12.0,
@@ -4036,7 +4081,7 @@ impl App {
                         0.0,
                     ],
                 ),
-                "PITCH SHIFTER" => {
+                "PITCH SHIFTER" | "PITCH SHIFT" => {
                     let two = v("PITCHSHIFT_VOICE") >= 1.0;
                     (
                         2,
@@ -4172,7 +4217,7 @@ impl App {
                         0.0,
                     ],
                 ),
-                "AC.GUITAR SIM" => (
+                "AC.GUITAR SIM" | "AC.GTR SIM" => (
                     8,
                     [
                         0.24 * v("ACSIM_LOW") - 2.0,
@@ -4187,7 +4232,7 @@ impl App {
                         0.0,
                     ],
                 ),
-                "AC.PROCESSOR" => {
+                "AC.PROCESSOR" | "AC.PROCESS" => {
                     let body = [3.0, 5.0, 2.0, 6.0][(v("ACPROCESS_TYPE") as usize).min(3)];
                     (
                         8,
@@ -4252,8 +4297,7 @@ impl App {
         });
         d.set(P::CompOn, comp.is_some() as i32 as f32);
         if let Some(n) = comp {
-            let b = fx_block(n);
-            let v = |prm: &str| raw(b, prm);
+            let v = |prm: &str| raw_node(n, prm);
             d.set(P::CompSlot, (n == Node::Fx) as i32 as f32);
             d.set(P::CompPre, pre_amp(n) as i32 as f32);
             let (thresh, ratio, att, rel, level, tone) = if ty(n) == "COMP" {
@@ -4265,7 +4309,7 @@ impl App {
                     5 => -3.0,
                     _ => 0.0,
                 };
-                let ratio = (2.0 + 0.08 * s) * if soft { 0.6 } else { 1.0 };
+                let ratio: f32 = (2.0 + 0.08 * s) * if soft { 0.6 } else { 1.0 };
                 (
                     -10.0 - 0.35 * s,
                     ratio.max(1.2),
@@ -4302,87 +4346,165 @@ impl App {
         {
             use crate::eqcurve::{freq_index, high_cut_index, low_cut_index, q_index};
             use haze_dsp::{EqKey, Params};
-            let set = |slot: usize, on: bool, pre: bool, block: &str, pfx: &str| {
-                d.set_i(Params::eq(slot, EqKey::On), on as i32 as f32);
-                if !on {
-                    return;
-                }
-                let v = |name: &str| raw(block, &format!("{pfx}{name}"));
-                let geq = if pfx.starts_with("PRM_FX1") {
-                    pfx.contains("GEQ")
-                } else {
-                    v("TYPE") == 1.0
-                };
-                let mut vals = [0f32; 11];
-                if geq {
-                    let gp = if pfx.starts_with("PRM_FX1") {
-                        pfx.to_string()
-                    } else {
-                        format!("{pfx}GEQ_")
-                    };
-                    for (i, x) in vals.iter_mut().take(10).enumerate() {
-                        *x = raw(block, &format!("{gp}BAND{}", i + 1));
+            let gen3 = e.model() == katana_core::Model::Gen3;
+            let set_eq =
+                |slot: usize, on: bool, pre: bool, geq: bool, get: &dyn Fn(&str) -> f32| {
+                    d.set_i(Params::eq(slot, EqKey::On), on as i32 as f32);
+                    if !on {
+                        return;
                     }
-                    vals[10] = raw(block, &format!("{gp}LEVEL"));
-                } else {
-                    let i = |name: &str| v(name) as i16;
-                    vals = [
-                        low_cut_index(i("LOW_CUT")).unwrap_or(0.0),
-                        v("LOW_GAIN"),
-                        freq_index(i("LOWMID_FREQ")),
-                        q_index(i("LOWMID_Q")),
-                        v("LOWMID_GAIN"),
-                        freq_index(i("HIGHMID_FREQ")),
-                        q_index(i("HIGHMID_Q")),
-                        v("HIGHMID_GAIN"),
-                        v("HIGH_GAIN"),
-                        high_cut_index(i("HIGH_CUT")).unwrap_or(0.0),
-                        v("LEVEL"),
-                    ];
-                }
-                d.set_i(Params::eq(slot, EqKey::Pre), pre as i32 as f32);
-                d.set_i(Params::eq(slot, EqKey::Kind), geq as i32 as f32);
-                for (k, x) in vals.iter().enumerate() {
-                    d.set_i(Params::eq(slot, EqKey::V(k)), *x);
-                }
-            };
+                    let mut vals = [0f32; 11];
+                    if geq {
+                        const BANDS: [&str; 10] = [
+                            "31Hz", "62Hz", "125Hz", "250Hz", "500Hz", "1kHz", "2kHz", "4kHz",
+                            "8kHz", "16kHz",
+                        ];
+                        for (i, x) in vals.iter_mut().take(10).enumerate() {
+                            *x = get(BANDS[i]);
+                        }
+                        vals[10] = get("LEVEL");
+                    } else {
+                        let i = |name: &str| get(name) as i16;
+                        vals = [
+                            low_cut_index(i("LOW_CUT")).unwrap_or(0.0),
+                            get("LOW_GAIN"),
+                            freq_index(i("LOWMID_FREQ")),
+                            q_index(i("LOWMID_Q")),
+                            get("LOWMID_GAIN"),
+                            freq_index(i("HIGHMID_FREQ")),
+                            q_index(i("HIGHMID_Q")),
+                            get("HIGHMID_GAIN"),
+                            get("HIGH_GAIN"),
+                            high_cut_index(i("HIGH_CUT")).unwrap_or(0.0),
+                            get("LEVEL"),
+                        ];
+                    }
+                    d.set_i(Params::eq(slot, EqKey::Pre), pre as i32 as f32);
+                    d.set_i(Params::eq(slot, EqKey::Kind), geq as i32 as f32);
+                    for (k, x) in vals.iter().enumerate() {
+                        d.set_i(Params::eq(slot, EqKey::V(k)), *x);
+                    }
+                };
             let rt = self.routing();
-            set(
-                0,
-                self.node_on(node(Node::Eq)),
-                !rt.eq_post,
-                "Patch_0",
-                "PRM_EQ_",
-            );
-            set(
-                1,
-                raw("Eq(2)", "PRM_EQ_SW") != 0.0,
-                raw("Patch_1", "PRM_POSITION_EQ2") == 0.0,
-                "Eq(2)",
-                "PRM_EQ_",
-            );
-            let fx_eq = [Node::Mod, Node::Fx]
-                .into_iter()
-                .find(|n| self.node_on(node(*n)) && ty(*n).contains(" EQ"));
+            if gen3 {
+                for (slot, each, peq, geq_b) in [
+                    (0, "EQ_EACH(1)", "EQ_PEQ(1)", "EQ_GE10(1)"),
+                    (1, "EQ_EACH(2)", "EQ_PEQ(2)", "EQ_GE10(2)"),
+                ] {
+                    let on = raw(each, "PRMID_PATCH_EQ_EACH_SW") != 0.0;
+                    let pre = raw(each, "PRMID_PATCH_EQ_EACH_POSITION") == 0.0;
+                    let geq = raw(each, "PRMID_PATCH_EQ_EACH_TYPE") == 1.0;
+                    set_eq(slot, on, pre, geq, &|name| {
+                        let (block, prm) = match (geq, name) {
+                            (true, "31Hz") => (geq_b, "PRMID_PATCH_EQ_GE10_31Hz"),
+                            (true, "62Hz") => (geq_b, "PRMID_PATCH_EQ_GE10_62Hz"),
+                            (true, "125Hz") => (geq_b, "PRMID_PATCH_EQ_GE10_125Hz"),
+                            (true, "250Hz") => (geq_b, "PRMID_PATCH_EQ_GE10_250Hz"),
+                            (true, "500Hz") => (geq_b, "PRMID_PATCH_EQ_GE10_500Hz"),
+                            (true, "1kHz") => (geq_b, "PRMID_PATCH_EQ_GE10_1kHz"),
+                            (true, "2kHz") => (geq_b, "PRMID_PATCH_EQ_GE10_2kHz"),
+                            (true, "4kHz") => (geq_b, "PRMID_PATCH_EQ_GE10_4kHz"),
+                            (true, "8kHz") => (geq_b, "PRMID_PATCH_EQ_GE10_8kHz"),
+                            (true, "16kHz") => (geq_b, "PRMID_PATCH_EQ_GE10_16kHz"),
+                            (true, _) => (geq_b, "PRMID_PATCH_EQ_GE10_LEVEL"),
+                            (false, "LOW_CUT") => (peq, "PRMID_PATCH_EQ_PEQ_LOW_CUT"),
+                            (false, "LOW_GAIN") => (peq, "PRMID_PATCH_EQ_PEQ_LOW_GAIN"),
+                            (false, "LOWMID_FREQ") => (peq, "PRMID_PATCH_EQ_PEQ_LOWMID_FREQ"),
+                            (false, "LOWMID_Q") => (peq, "PRMID_PATCH_EQ_PEQ_LOWMID_Q"),
+                            (false, "LOWMID_GAIN") => (peq, "PRMID_PATCH_EQ_PEQ_LOWMID_GAIN"),
+                            (false, "HIGHMID_FREQ") => (peq, "PRMID_PATCH_EQ_PEQ_HIGHMID_FREQ"),
+                            (false, "HIGHMID_Q") => (peq, "PRMID_PATCH_EQ_PEQ_HIGHMID_Q"),
+                            (false, "HIGHMID_GAIN") => (peq, "PRMID_PATCH_EQ_PEQ_HIGHMID_GAIN"),
+                            (false, "HIGH_GAIN") => (peq, "PRMID_PATCH_EQ_PEQ_HIGH_GAIN"),
+                            (false, "HIGH_CUT") => (peq, "PRMID_PATCH_EQ_PEQ_HIGH_CUT"),
+                            (false, _) => (peq, "PRMID_PATCH_EQ_PEQ_LEVEL"),
+                        };
+                        raw(block, prm)
+                    });
+                }
+            } else {
+                for (slot, on, pre, block) in [
+                    (0, self.node_on(node(Node::Eq)), !rt.eq_post, "Patch_0"),
+                    (
+                        1,
+                        raw("Eq(2)", "PRM_EQ_SW") != 0.0,
+                        raw("Patch_1", "PRM_POSITION_EQ2") == 0.0,
+                        "Eq(2)",
+                    ),
+                ] {
+                    let geq = raw(block, "PRM_EQ_TYPE") == 1.0;
+                    set_eq(slot, on, pre, geq, &|name| {
+                        let prm = if geq {
+                            match name {
+                                "31Hz" => "PRM_EQ_GEQ_BAND1",
+                                "62Hz" => "PRM_EQ_GEQ_BAND2",
+                                "125Hz" => "PRM_EQ_GEQ_BAND3",
+                                "250Hz" => "PRM_EQ_GEQ_BAND4",
+                                "500Hz" => "PRM_EQ_GEQ_BAND5",
+                                "1kHz" => "PRM_EQ_GEQ_BAND6",
+                                "2kHz" => "PRM_EQ_GEQ_BAND7",
+                                "4kHz" => "PRM_EQ_GEQ_BAND8",
+                                "8kHz" => "PRM_EQ_GEQ_BAND9",
+                                "16kHz" => "PRM_EQ_GEQ_BAND10",
+                                _ => "PRM_EQ_GEQ_LEVEL",
+                            }
+                        } else {
+                            match name {
+                                "LOW_CUT" => "PRM_EQ_LOW_CUT",
+                                "LOW_GAIN" => "PRM_EQ_LOW_GAIN",
+                                "LOWMID_FREQ" => "PRM_EQ_LOWMID_FREQ",
+                                "LOWMID_Q" => "PRM_EQ_LOWMID_Q",
+                                "LOWMID_GAIN" => "PRM_EQ_LOWMID_GAIN",
+                                "HIGHMID_FREQ" => "PRM_EQ_HIGHMID_FREQ",
+                                "HIGHMID_Q" => "PRM_EQ_HIGHMID_Q",
+                                "HIGHMID_GAIN" => "PRM_EQ_HIGHMID_GAIN",
+                                "HIGH_GAIN" => "PRM_EQ_HIGH_GAIN",
+                                "HIGH_CUT" => "PRM_EQ_HIGH_CUT",
+                                _ => "PRM_EQ_LEVEL",
+                            }
+                        };
+                        raw(block, prm)
+                    });
+                }
+            }
+            let fx_eq = [Node::Mod, Node::Fx].into_iter().find(|n| {
+                let t = ty(*n);
+                self.node_on(node(*n)) && (t.contains(" EQ") || t == "GEQ" || t == "PEQ")
+            });
             match fx_eq {
                 Some(n) => {
-                    let pfx = if ty(n).contains("GRAPHIC") {
-                        "PRM_FX1_GEQ_"
-                    } else {
-                        "PRM_FX1_PEQ_"
-                    };
+                    let geq = matches!(ty(n).as_str(), "GRAPHIC EQ" | "GEQ");
+                    let pfx = if geq { "PRM_FX1_GEQ_" } else { "PRM_FX1_PEQ_" };
                     d.set(P::FxEqSlot, (n == Node::Fx) as i32 as f32);
-                    set(2, true, pre_amp(n), fx_block(n), pfx);
+                    set_eq(2, true, pre_amp(n), geq, &|name| {
+                        let key = if geq {
+                            match name {
+                                "31Hz" => "BAND1",
+                                "62Hz" => "BAND2",
+                                "125Hz" => "BAND3",
+                                "250Hz" => "BAND4",
+                                "500Hz" => "BAND5",
+                                "1kHz" => "BAND6",
+                                "2kHz" => "BAND7",
+                                "4kHz" => "BAND8",
+                                "8kHz" => "BAND9",
+                                "16kHz" => "BAND10",
+                                _ => "LEVEL",
+                            }
+                        } else {
+                            name
+                        };
+                        raw_node(n, &format!("{pfx}{key}"))
+                    });
                 }
-                None => set(2, false, false, "", ""),
+                None => set_eq(2, false, false, false, &|_| 0.0),
             }
         }
 
         // DELAY and DELAY 2 in series, the Katana's types and levels (100 = unity)
-        for (n, block, ps) in [
+        for (n, ps) in [
             (
                 Node::Delay,
-                "Delay(1)",
                 [
                     P::DelayOn,
                     P::DelayType,
@@ -4397,7 +4519,6 @@ impl App {
             ),
             (
                 Node::Delay2,
-                "Delay(2)",
                 [
                     P::Delay2On,
                     P::Delay2Type,
@@ -4411,9 +4532,19 @@ impl App {
                 ],
             ),
         ] {
-            let v = |prm: &str| raw(block, prm);
+            let v = |prm: &str| raw_node(n, prm);
+            let dly_ty = match ty(n).as_str() {
+                "PAN" => 1.0,
+                "STEREO" => 2.0,
+                "REVERSE" => 6.0,
+                "ANALOG" => 7.0,
+                "TAPE ECHO" => 8.0,
+                "MODULATE" => 9.0,
+                "SDE-3000" => 10.0,
+                _ => 0.0,
+            };
             d.set(ps[0], self.node_on(node(n)) as i32 as f32);
-            d.set(ps[1], v("PRM_DLY_TYPE"));
+            d.set(ps[1], dly_ty);
             d.set(ps[2], v("PRM_DLY_COMMON_DLY_TIME").max(1.0));
             d.set(ps[3], v("PRM_DLY_COMMON_FEEDBACK") / 100.0);
             d.set(ps[4], v("PRM_DLY_COMMON_EFFECT_LEVEL") / 100.0);
@@ -4429,9 +4560,18 @@ impl App {
         // REVERB: TIME 1..100 is 0.1..10 s
         {
             use crate::eqcurve::{high_cut_index, low_cut_index};
-            let v = |prm: &str| raw("Patch_1", prm);
+            let v = |prm: &str| raw_node(Node::Reverb, prm);
+            let rev_ty = match ty(Node::Reverb).as_str() {
+                "ROOM" => 1.0,
+                "HALL" => 3.0,
+                "PLATE" => 4.0,
+                "SPRING" => 5.0,
+                "MODULATE" => 6.0,
+                // REVERB_TYPES only defines 1, 3, 4, 5, 6; fall back to Plate (the engine default)
+                _ => 4.0,
+            };
             d.set(P::ReverbOn, self.node_on(node(Node::Reverb)) as i32 as f32);
-            d.set(P::ReverbType, v("PRM_REVERB_TYPE"));
+            d.set(P::ReverbType, rev_ty);
             d.set(P::ReverbTime, 0.1 * v("PRM_REVERB_TIME").max(1.0));
             d.set(P::ReverbPreMs, v("PRM_REVERB_PREDELAY"));
             d.set(
@@ -5490,6 +5630,30 @@ pub fn dsp_params() -> Arc<haze_dsp::Params> {
             .borrow()
             .dsp
             .clone()
+    })
+}
+
+/// Sync a patch into the app's PC DSP parameters without touching the library or restoring state.
+#[cfg(test)]
+pub fn sync_patch_for_test(patch: katana_core::Patch) -> Vec<f32> {
+    APP.with(|a| {
+        let rc = a.borrow().clone().expect("app installed");
+        let mut a = rc.borrow_mut();
+        let old_edit = std::mem::replace(&mut a.edit, patch);
+        let model = a.edit.model();
+        let old_panel = std::mem::replace(&mut a.panel, Panel::for_model(model));
+        let old_voicing = a.rack.rig.voicing.take();
+        let old_nam = std::mem::replace(&mut a.nam_on, false);
+        a.sync_dsp();
+        let out = (0..haze_dsp::params::COUNT)
+            .map(|i| a.dsp.get_i(i))
+            .collect();
+        a.nam_on = old_nam;
+        a.rack.rig.voicing = old_voicing;
+        a.panel = old_panel;
+        a.edit = old_edit;
+        a.sync_dsp();
+        out
     })
 }
 

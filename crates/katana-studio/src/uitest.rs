@@ -2334,6 +2334,7 @@ fn ui_flows() {
 
     midi_and_recorder(&ui, &root);
     tone_match_and_preset_files(&ui, &root);
+    gen3_sync_dsp_produces_audio();
     close_asks_about_takes(&ui, &root);
     drop(ui);
     let _ = std::fs::remove_dir_all(&root);
@@ -2554,6 +2555,271 @@ fn midi_and_recorder(ui: &MainWindow, root: &std::path::Path) {
     assert!(!rec.get_ready(), "no engine in tests");
     rec.invoke_set_transport(2);
     assert_eq!(rec.get_transport(), 0);
+}
+
+fn gen3_sync_dsp_produces_audio() {
+    use haze_dsp::{EqKey, Params, Transport, P};
+    use katana_core::{
+        convert::mk2_to_gen3,
+        map::{Key, ParamRef},
+        Model,
+    };
+
+    let surf = crate::templates::TEMPLATES
+        .iter()
+        .find(|t| t.name == "Surf Spring")
+        .expect("Surf Spring template");
+    let (mut g3, _warnings) = mk2_to_gen3(&surf.build(&crate::panel::Panel::new()));
+    assert_eq!(g3.model(), Model::Gen3);
+
+    let vals = crate::app::sync_patch_for_test(g3.clone());
+    assert_eq!(vals[P::DelayOn as usize], 1.0);
+    assert_eq!(vals[P::DelayType as usize], 8.0, "TAPE ECHO");
+    assert_eq!(vals[P::DelayDirect as usize], 1.0, "Gen 3 delay direct");
+    assert!((vals[P::DelayMix as usize] - 0.30).abs() < 1e-4);
+    assert_eq!(vals[P::ReverbOn as usize], 1.0);
+    assert_eq!(vals[P::ReverbType as usize], 5.0, "SPRING");
+    assert_eq!(vals[P::ReverbDirect as usize], 1.0, "Gen 3 reverb direct");
+    assert!((vals[P::ReverbMix as usize] - 0.55).abs() < 1e-4);
+
+    // Confirm the synced Gen 3 patch records non-zero processed audio (not just DI)
+    let p = std::sync::Arc::new(Params::default());
+    for (i, v) in vals.into_iter().enumerate() {
+        p.set_i(i, v);
+    }
+    p.set(P::GuitarLevel, 1.0);
+    p.set(P::Source, 1.0);
+    let studio = std::sync::Arc::new(haze_dsp::Studio::new(48_000));
+    let (mut chain, mut h) = haze_dsp::Chain::new(48_000.0, p.clone(), Default::default(), None);
+    assert!(h
+        .cmds
+        .push(haze_dsp::Cmd::SetStudio(studio.clone()))
+        .is_ok());
+    assert!(studio.set_transport(Transport::Record));
+    let (inp, mut l, mut r) = ([0f32; 256], [0f32; 256], [0f32; 256]);
+    let mut wet_peak = 0f32;
+    for _ in 0..80 {
+        chain.process(&inp, &mut l, &mut r);
+        wet_peak = l.iter().chain(&r).fold(wet_peak, |m, x| m.max(x.abs()));
+    }
+    studio.set_transport(Transport::Stop);
+    for _ in 0..8 {
+        chain.process(&inp, &mut l, &mut r);
+    }
+    assert!(
+        wet_peak > 0.01,
+        "Gen 3 Surf Spring live out silent: {wet_peak}"
+    );
+    let out_dir = std::env::temp_dir().join(format!("haze-gen3-rec-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&out_dir);
+    let files = studio.export(&out_dir).unwrap();
+    assert_eq!(files.len(), 3);
+    for name in ["mix.wav", "track-1.wav", "track-1-di.wav"] {
+        let mut rd = hound::WavReader::open(out_dir.join(name)).unwrap();
+        let pk = rd
+            .samples::<f32>()
+            .map(|s| s.unwrap().abs())
+            .fold(0f32, f32::max);
+        assert!(pk > 0.01, "{name} was silent: {pk}");
+    }
+    let _ = std::fs::remove_dir_all(&out_dir);
+
+    // Active colour slot: switch DELAY COLOR to RED (1) and edit DELAY(2) DIRECT LEVEL
+    let set = |patch: &mut katana_core::Patch, block: &str, prm: &'static str, v: i16| {
+        let r = ParamRef::find_in(Model::Gen3, block, Key::Prm(prm)).unwrap();
+        patch.set(r, v);
+    };
+    set(&mut g3, "COLOR", "PRMID_PATCH_COLOR_DELAY_COLOR", 1);
+    set(&mut g3, "DELAY(2)", "PRMID_PATCH_DELAY_DIRECT_LEVEL", 42);
+    let vals = crate::app::sync_patch_for_test(g3.clone());
+    assert!((vals[P::DelayDirect as usize] - 0.42).abs() < 1e-4);
+
+    // Gen 3 EQ_EACH(1) PEQ and EQ_EACH(2) GEQ
+    set(&mut g3, "EQ_EACH(1)", "PRMID_PATCH_EQ_EACH_SW", 1);
+    set(&mut g3, "EQ_EACH(1)", "PRMID_PATCH_EQ_EACH_TYPE", 0);
+    set(&mut g3, "EQ_EACH(1)", "PRMID_PATCH_EQ_EACH_POSITION", 0);
+    set(&mut g3, "EQ_PEQ(1)", "PRMID_PATCH_EQ_PEQ_LOW_GAIN", 12);
+    set(&mut g3, "EQ_EACH(2)", "PRMID_PATCH_EQ_EACH_SW", 1);
+    set(&mut g3, "EQ_EACH(2)", "PRMID_PATCH_EQ_EACH_TYPE", 1);
+    set(&mut g3, "EQ_EACH(2)", "PRMID_PATCH_EQ_EACH_POSITION", 1);
+    set(&mut g3, "EQ_GE10(2)", "PRMID_PATCH_EQ_GE10_1kHz", -6);
+    let vals = crate::app::sync_patch_for_test(g3);
+    assert_eq!(vals[Params::eq(0, EqKey::On)], 1.0);
+    assert_eq!(vals[Params::eq(0, EqKey::Kind)], 0.0);
+    assert_eq!(vals[Params::eq(0, EqKey::Pre)], 1.0);
+    assert_eq!(vals[Params::eq(0, EqKey::V(1))], 12.0);
+    assert_eq!(vals[Params::eq(1, EqKey::On)], 1.0);
+    assert_eq!(vals[Params::eq(1, EqKey::Kind)], 1.0);
+    assert_eq!(vals[Params::eq(1, EqKey::Pre)], 0.0);
+    assert_eq!(vals[Params::eq(1, EqKey::V(5))], -6.0);
+
+    // EQ 2 switch & position helpers resolve for both models
+    assert_eq!(
+        crate::app::eq2_switch_ref(Model::Gen3).unwrap().param.prm,
+        "PRMID_PATCH_EQ_EACH_SW"
+    );
+    assert_eq!(
+        crate::app::eq2_pos_ref(Model::Gen3).unwrap().param.prm,
+        "PRMID_PATCH_EQ_EACH_POSITION"
+    );
+    assert_eq!(
+        crate::app::eq2_switch_ref(Model::Mk2).unwrap().param.prm,
+        "PRM_EQ_SW"
+    );
+    assert_eq!(
+        crate::app::eq2_pos_ref(Model::Mk2).unwrap().param.prm,
+        "PRM_POSITION_EQ2"
+    );
+
+    // Gen 3 amp voicing mapping (including variation)
+    for (amp_ty, var, want) in [
+        (0, 0, 0.0), // ACOUSTIC
+        (1, 0, 1.0), // CLEAN
+        (1, 1, 2.0), // CLEAN VARIATION
+        (2, 0, 2.0), // PUSHED
+        (2, 1, 3.0), // PUSHED VARIATION
+        (3, 0, 3.0), // CRUNCH
+        (4, 0, 4.0), // LEAD
+        (5, 0, 5.0), // BROWN
+        (5, 1, 6.0), // BROWN VARIATION
+    ] {
+        let mut p3 = katana_core::Patch::new(Model::Gen3);
+        set(&mut p3, "AMP", "PRMID_PATCH_AMP_TYPE", amp_ty);
+        set(&mut p3, "AMP", "PRMID_PATCH_AMP_PREAMP_VARIATION", var);
+        let v = crate::app::sync_patch_for_test(p3);
+        assert_eq!(
+            v[P::AmpVoicing as usize],
+            want,
+            "Gen 3 amp_ty={amp_ty} var={var}"
+        );
+    }
+
+    // All 8 Gen 3 delay types map to haze_dsp::fx::DELAY_TYPES codes
+    for (g3_ty, want) in [
+        (0, 0.0),  // DIGITAL
+        (1, 1.0),  // PAN
+        (2, 2.0),  // STEREO
+        (3, 7.0),  // ANALOG
+        (4, 8.0),  // TAPE ECHO
+        (5, 6.0),  // REVERSE
+        (6, 9.0),  // MODULATE
+        (7, 10.0), // SDE-3000
+    ] {
+        let mut p3 = katana_core::Patch::new(Model::Gen3);
+        set(&mut p3, "DELAY(1)", "PRMID_PATCH_DELAY_TYPE", g3_ty);
+        let v = crate::app::sync_patch_for_test(p3);
+        assert_eq!(v[P::DelayType as usize], want, "Gen 3 delay type={g3_ty}");
+    }
+
+    // All 5 Gen 3 reverb types map to haze_dsp::fx::REVERB_TYPES codes
+    for (g3_ty, want) in [
+        (0, 4.0), // PLATE
+        (1, 1.0), // ROOM
+        (2, 3.0), // HALL
+        (3, 5.0), // SPRING
+        (4, 6.0), // MODULATE
+    ] {
+        let mut p3 = katana_core::Patch::new(Model::Gen3);
+        set(&mut p3, "REVERB(1)", "PRMID_PATCH_REVERB_TYPE", g3_ty);
+        let v = crate::app::sync_patch_for_test(p3);
+        assert_eq!(v[P::ReverbType as usize], want, "Gen 3 reverb type={g3_ty}");
+    }
+
+    // Gen 3 effect types whose labels differ from MkII: the FX unit reads their settings
+    let fx_patch = |label: &str, prms: &[(&'static str, i16)]| {
+        let mut p3 = katana_core::Patch::new(Model::Gen3);
+        set(&mut p3, "SW", "PRMID_PATCH_SW_FX_SW", 1);
+        let ty = ParamRef::find_in(Model::Gen3, "FX(4)", Key::Prm("PRMID_PATCH_FX_TYPE")).unwrap();
+        let t = (0..31)
+            .find(|t| ty.param.label(*t) == Some(label))
+            .expect(label);
+        p3.set(ty, t);
+        for &(prm, v) in prms {
+            set(&mut p3, "FX_DETAIL(4)", prm, v);
+        }
+        crate::app::sync_patch_for_test(p3)
+    };
+    for (label, prm, raw, k, want) in [
+        (
+            "HEAVY OCT",
+            "PRMID_PATCH_FX_DETAIL_HEAVYOCTAVE_1OCT_LEVEL",
+            70,
+            1,
+            0.7,
+        ),
+        (
+            "HEAVY OCT",
+            "PRMID_PATCH_FX_DETAIL_HEAVYOCTAVE_DIRECT_MIX",
+            40,
+            4,
+            0.4,
+        ),
+        (
+            "PITCH SHIFT",
+            "PRMID_PATCH_FX_DETAIL_PITCHSHIFT_LEVEL1",
+            70,
+            1,
+            0.7,
+        ),
+        (
+            "PITCH SHIFT",
+            "PRMID_PATCH_FX_DETAIL_PITCHSHIFT_DIRECT_MIX",
+            40,
+            4,
+            0.4,
+        ),
+        (
+            "AC.GTR SIM",
+            "PRMID_PATCH_FX_DETAIL_ACSIM_LEVEL",
+            70,
+            3,
+            1.4,
+        ),
+        (
+            "AC.PROCESS",
+            "PRMID_PATCH_FX_DETAIL_ACPROCESS_LEVEL",
+            70,
+            3,
+            1.4,
+        ),
+    ] {
+        let v = fx_patch(label, &[(prm, raw)]);
+        assert_eq!(v[Params::fx(1, EqKey::On)], 1.0, "{label}");
+        let got = v[Params::fx(1, EqKey::V(k))];
+        assert!((got - want).abs() < 1e-4, "{label} {prm}: {got}");
+    }
+    for (label, prm, kind, k) in [
+        ("GEQ", "PRMID_PATCH_FX_DETAIL_GEQ_31Hz", 1.0, 0),
+        ("PEQ", "PRMID_PATCH_FX_DETAIL_PEQ_LOW_GAIN", 0.0, 1),
+    ] {
+        let v = fx_patch(label, &[(prm, 5)]);
+        assert_eq!(v[Params::eq(2, EqKey::On)], 1.0, "{label}");
+        assert_eq!(v[Params::eq(2, EqKey::Kind)], kind, "{label}");
+        assert_eq!(v[Params::eq(2, EqKey::V(k))], 5.0, "{label}");
+    }
+
+    // Gen 3 FX/COMP resolved through raw_node() on a non-default colour slot (FX slot 1 -> FX(5))
+    let mut p3 = katana_core::Patch::new(Model::Gen3);
+    set(&mut p3, "SW", "PRMID_PATCH_SW_FX_SW", 1);
+    set(&mut p3, "COLOR", "PRMID_PATCH_COLOR_FX_COLOR", 1);
+    set(&mut p3, "FX(5)", "PRMID_PATCH_FX_TYPE", 3); // COMP
+    set(
+        &mut p3,
+        "FX_DETAIL(5)",
+        "PRMID_PATCH_FX_DETAIL_COMP_SUSTAIN",
+        60,
+    );
+    set(
+        &mut p3,
+        "FX_DETAIL(5)",
+        "PRMID_PATCH_FX_DETAIL_COMP_ATTACK",
+        40,
+    );
+    let v = crate::app::sync_patch_for_test(p3);
+    assert_eq!(v[P::CompOn as usize], 1.0);
+    assert_eq!(v[P::CompSlot as usize], 1.0);
+    assert!((v[P::CompThreshDb as usize] - (-31.0)).abs() < 1e-4);
+    assert!((v[P::CompAttackMs as usize] - 22.0).abs() < 1e-4);
 }
 
 fn starter_loudness(

@@ -11,12 +11,12 @@ use super::gear_look::{self, look, Family};
 use super::rack_ui::{
     block_look, model_name, starts_pre, twin_blocks, twin_patch, Rig, Twin, KINDS,
 };
+use super::{eq2_pos_ref, eq2_switch_ref};
 use super::{nice, s, App};
 use crate::{ChainSlot, ChainWire, DragItem, DropSpot, GearGroup, GearLook, GearModel};
 use haze_dsp::rack::{Block, Kind, LIMIT};
 use haze_dsp::{Fork, Fx, Host, Route, Seg, Split, Unit, SPLITS, TWINS};
 use katana_core::chain::{Node, Routing, PATTERNS};
-use katana_core::map::{Key, ParamRef};
 use slint::{Color, Model, VecModel};
 use std::rc::Rc;
 
@@ -921,12 +921,12 @@ impl App {
             })
             .collect();
         // the second EQ has no pedal on the KATANA board: it joins the strip once it is on
-        let on = self.edit.value("Eq(2)", "PRM_EQ_SW") != 0;
+        let on = eq2_switch_ref(self.edit.model()).is_some_and(|r| self.edit.get(r) != 0);
         parts.push(Part {
             fx: Some(Fx::Eq2),
             node: Node::Eq,
             on,
-            pre: self.edit.value("Patch_1", "PRM_POSITION_EQ2") == 0,
+            pre: eq2_pos_ref(self.edit.model()).is_some_and(|r| self.edit.get(r) == 0),
             ty: String::new(),
             shown: on || (self.eq2_kept && !hidden.contains(&Fx::Eq2)),
             look: look(Family::Other, "EQ 2", 3),
@@ -1153,6 +1153,33 @@ impl App {
         }
         out
     }
+}
+
+fn eq2_section_for(model: katana_core::Model) -> usize {
+    match model {
+        katana_core::Model::Mk2 => 1,
+        katana_core::Model::Gen3 => 3,
+    }
+}
+
+fn is_eq2_section_for(model: katana_core::Model, section: usize) -> bool {
+    match model {
+        katana_core::Model::Mk2 => section == 1,
+        katana_core::Model::Gen3 => (3..=5).contains(&section),
+    }
+}
+
+impl App {
+    /// First inspector section of EQ 2 for the open patch (`1` on MkII, `3` on Gen 3 where
+    /// sections `0..=2` belong to EQ 1 and `3..=5` to EQ 2).
+    fn eq2_section(&self) -> usize {
+        eq2_section_for(self.edit.model())
+    }
+
+    /// Whether `section` is an EQ 2 inspector section for the open patch.
+    fn is_eq2_section(&self, section: usize) -> bool {
+        is_eq2_section_for(self.edit.model(), section)
+    }
 
     /// What a slot shows of a preset block.
     fn block_slot(&self, out: &mut ChainSlot, part: &Part) {
@@ -1197,7 +1224,8 @@ impl App {
         if self.layout.is_empty() {
             return;
         }
-        self.eq2_kept |= self.edit.value("Eq(2)", "PRM_EQ_SW") != 0;
+        self.eq2_kept |=
+            super::eq2_switch_ref(self.edit.model()).is_some_and(|r| self.edit.get(r) != 0);
         self.follow_route();
         let parts = self.parts();
         let plan = plan(
@@ -1254,7 +1282,7 @@ impl App {
                     BLOCK => {
                         c.index == index
                             && (self.insp != Some(Node::Eq)
-                                || c.section == (self.insp_section == 1) as i32)
+                                || c.section == self.is_eq2_section(self.insp_section) as i32)
                     }
                     RACK | MIX => c.index == index,
                     _ => true,
@@ -1285,7 +1313,7 @@ impl App {
         };
         ui.set_stage_index(index);
         // the look of the block on the stage, also while it is off the chain
-        let fx = if self.insp == Some(Node::Eq) && self.insp_section == 1 {
+        let fx = if self.insp == Some(Node::Eq) && self.is_eq2_section(self.insp_section) {
             Some(Fx::Eq2)
         } else {
             self.insp.and_then(fx_of)
@@ -1335,7 +1363,7 @@ impl App {
                     return;
                 };
                 self.insp = Some(node_of(of));
-                self.insp_section = (of == Fx::Eq2) as usize;
+                self.insp_section = if of == Fx::Eq2 { self.eq2_section() } else { 0 };
                 Stage::Twin(id)
             }
             BLOCK | AMP_A => {
@@ -1344,7 +1372,11 @@ impl App {
                 };
                 if self.insp != Some(n) || n == Node::Eq {
                     self.insp = Some(n);
-                    self.insp_section = section.max(0) as usize;
+                    self.insp_section = if n == Node::Eq && section == 1 {
+                        self.eq2_section()
+                    } else {
+                        section.max(0) as usize
+                    };
                 }
                 Stage::Block
             }
@@ -1421,7 +1453,7 @@ impl App {
         if fx != Fx::Eq2 {
             return self.set_node_on(node_of(fx), on);
         }
-        let sw = ParamRef::find_in(self.edit.model(), "Eq(2)", Key::Prm("PRM_EQ_SW"));
+        let sw = super::eq2_switch_ref(self.edit.model());
         if let Some(r) = sw {
             self.set_param(r, on as i16);
             self.refresh_editor();
@@ -1431,7 +1463,9 @@ impl App {
 
     fn part_on(&self, fx: Fx) -> bool {
         match fx {
-            Fx::Eq2 => self.edit.value("Eq(2)", "PRM_EQ_SW") != 0,
+            Fx::Eq2 => {
+                super::eq2_switch_ref(self.edit.model()).is_some_and(|r| self.edit.get(r) != 0)
+            }
             _ => self.node_on(self.panel.node(node_of(fx))),
         }
     }
@@ -1575,7 +1609,7 @@ impl App {
     fn show_block(&mut self, fx: Fx) {
         self.stage = Stage::Block;
         self.insp = Some(node_of(fx));
-        self.insp_section = (fx == Fx::Eq2) as usize;
+        self.insp_section = if fx == Fx::Eq2 { self.eq2_section() } else { 0 };
         self.refresh_inspector();
     }
 
@@ -1661,8 +1695,7 @@ impl App {
                     a.set_routing(next);
                 }
                 if eq2_pre != eq2 {
-                    let m = a.edit.model();
-                    let at = ParamRef::find_in(m, "Patch_1", Key::Prm("PRM_POSITION_EQ2"));
+                    let at = super::eq2_pos_ref(a.edit.model());
                     if let Some(r) = at {
                         a.set_param(r, !eq2_pre as i16);
                         a.refresh_editor();
@@ -3053,5 +3086,30 @@ mod tests {
         assert_eq!(one.units().count(), now.units().count());
         assert!(alike(&now, &now, true, &|_| true));
         assert!(!alike(&now, &one, false, &|_| true));
+    }
+
+    #[test]
+    fn eq2_sections_match_panel_definitions() {
+        use crate::panel::Panel;
+        use katana_core::{patch::Patch, Model};
+
+        for model in [Model::Mk2, Model::Gen3] {
+            let panel = Panel::for_model(model);
+            let patch = Patch::new(model);
+            let sections = panel.sections(panel.node(Node::Eq), &patch);
+            let first = eq2_section_for(model);
+            assert_eq!(sections[first].name, "EQ 2", "{model:?}");
+            for (i, sec) in sections.iter().enumerate() {
+                assert_eq!(
+                    is_eq2_section_for(model, i),
+                    sec.name.starts_with("EQ 2"),
+                    "{model:?} section {i} ({})",
+                    sec.name
+                );
+            }
+        }
+        assert_eq!(eq2_section_for(Model::Mk2), 1);
+        assert_eq!(eq2_section_for(Model::Gen3), 3);
+        assert!(!is_eq2_section_for(Model::Gen3, 1));
     }
 }

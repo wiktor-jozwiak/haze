@@ -85,11 +85,15 @@ fn main() {
     ] {
         out += &item(&chain, "pc_chain.rs", "", head);
     }
+    out += &item(&app, "app.rs", "", "fn voicing_of_patch(");
+    out += &item(&app, "app.rs", "", "pub(super) fn eq2_switch_ref(");
+    out += &item(&app, "app.rs", "", "pub(super) fn eq2_pos_ref(");
     out += &item(&app, "app.rs", "", "fn voicing_of(");
     out += "impl App {\n";
     for head in [
         "fn routing(",
         "fn node_on(",
+        "fn node_param(",
         "fn type_name(",
         "pub(crate) fn sync_dsp(",
     ] {
