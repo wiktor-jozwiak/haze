@@ -4566,7 +4566,8 @@ impl App {
                 "PLATE" => 4.0,
                 "SPRING" => 5.0,
                 "MODULATE" => 6.0,
-                _ => 0.0,
+                // REVERB_TYPES only defines 1, 3, 4, 5, 6; fall back to Plate (the engine default)
+                _ => 4.0,
             };
             d.set(P::ReverbOn, self.node_on(node(Node::Reverb)) as i32 as f32);
             d.set(P::ReverbType, rev_ty);

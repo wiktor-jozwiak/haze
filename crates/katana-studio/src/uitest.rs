@@ -2693,6 +2693,60 @@ fn gen3_sync_dsp_produces_audio() {
             "Gen 3 amp_ty={amp_ty} var={var}"
         );
     }
+
+    // All 8 Gen 3 delay types map to haze_dsp::fx::DELAY_TYPES codes
+    for (g3_ty, want) in [
+        (0, 0.0),  // DIGITAL
+        (1, 1.0),  // PAN
+        (2, 2.0),  // STEREO
+        (3, 7.0),  // ANALOG
+        (4, 8.0),  // TAPE ECHO
+        (5, 6.0),  // REVERSE
+        (6, 9.0),  // MODULATE
+        (7, 10.0), // SDE-3000
+    ] {
+        let mut p3 = katana_core::Patch::new(Model::Gen3);
+        set(&mut p3, "DELAY(1)", "PRMID_PATCH_DELAY_TYPE", g3_ty);
+        let v = crate::app::sync_patch_for_test(p3);
+        assert_eq!(v[P::DelayType as usize], want, "Gen 3 delay type={g3_ty}");
+    }
+
+    // All 5 Gen 3 reverb types map to haze_dsp::fx::REVERB_TYPES codes
+    for (g3_ty, want) in [
+        (0, 4.0), // PLATE
+        (1, 1.0), // ROOM
+        (2, 3.0), // HALL
+        (3, 5.0), // SPRING
+        (4, 6.0), // MODULATE
+    ] {
+        let mut p3 = katana_core::Patch::new(Model::Gen3);
+        set(&mut p3, "REVERB(1)", "PRMID_PATCH_REVERB_TYPE", g3_ty);
+        let v = crate::app::sync_patch_for_test(p3);
+        assert_eq!(v[P::ReverbType as usize], want, "Gen 3 reverb type={g3_ty}");
+    }
+
+    // Gen 3 FX/COMP resolved through raw_node() on a non-default colour slot (FX slot 1 -> FX(5))
+    let mut p3 = katana_core::Patch::new(Model::Gen3);
+    set(&mut p3, "SW", "PRMID_PATCH_SW_FX_SW", 1);
+    set(&mut p3, "COLOR", "PRMID_PATCH_COLOR_FX_COLOR", 1);
+    set(&mut p3, "FX(5)", "PRMID_PATCH_FX_TYPE", 3); // COMP
+    set(
+        &mut p3,
+        "FX_DETAIL(5)",
+        "PRMID_PATCH_FX_DETAIL_COMP_SUSTAIN",
+        60,
+    );
+    set(
+        &mut p3,
+        "FX_DETAIL(5)",
+        "PRMID_PATCH_FX_DETAIL_COMP_ATTACK",
+        40,
+    );
+    let v = crate::app::sync_patch_for_test(p3);
+    assert_eq!(v[P::CompOn as usize], 1.0);
+    assert_eq!(v[P::CompSlot as usize], 1.0);
+    assert!((v[P::CompThreshDb as usize] - (-31.0)).abs() < 1e-4);
+    assert!((v[P::CompAttackMs as usize] - 22.0).abs() < 1e-4);
 }
 
 fn starter_loudness(
